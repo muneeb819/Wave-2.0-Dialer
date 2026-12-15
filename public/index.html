@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A responsive practice interface for ViciDial administration screens.">
+  <meta name="theme-color" content="#073f59">
+  <title>VICIdial Administration - Practice</title>
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#/reports" aria-label="VICIdial practice home">
+      <span class="brand-logo"><span class="logo-vici">VICI</span><span class="logo-dial">dial</span></span>
+      <span class="brand-badge">PRACTICE</span>
+    </a>
+    <button class="menu-toggle" id="menuToggle" type="button" aria-controls="sidebar" aria-expanded="false">
+      <span class="menu-bars" aria-hidden="true"></span><span class="menu-label">Menu</span>
+    </button>
+    <nav class="topnav" aria-label="Utility navigation">
+      <a href="#/reports">HOME</a><span class="sep" aria-hidden="true">|</span>
+      <a href="#/timeclock">Timeclock</a><span class="sep" aria-hidden="true">|</span>
+      <button type="button" class="topnav-button" data-action="open-chat">Chat</button><span class="sep" aria-hidden="true">|</span>
+      <button type="button" class="topnav-button" data-action="logout">Logout</button>
+      <span class="topnav-user">(wave2admin)</span>
+    </nav>
+    <div class="top-clock" id="topClock" aria-label="Current date and time"></div>
+  </header>
+
+  <div class="sidebar-overlay" id="sidebarOverlay" hidden></div>
+
+  <aside class="sidebar" id="sidebar" aria-label="Administration navigation">
+    <div class="sidebar-heading">ADMINISTRATION</div>
+    <nav class="side-nav" id="sideNav"></nav>
+    <div class="sidebar-footer">
+      <div>VERSION: 2.14-923a</div>
+      <div>BUILD: 240706-2332</div>
+      <div>&copy; 2026 ViciDial Group</div>
+      <button type="button" class="reset-link" data-action="reset-demo">Reset practice data</button>
+    </div>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <div id="view" class="view" aria-live="polite"></div>
+    <footer class="demo-footer">
+      <span>Practice clone for interface training only. Not connected to a real ViciDial server.</span>
+      <button type="button" data-action="open-guide">Practice guide</button>
+    </footer>
+  </main>
+
+  <div id="modalRoot"></div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <div class="login-screen" id="loginScreen" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="login-logo">VICIdial</span>
+        <span class="login-sub">ADMINISTRATION PRACTICE</span>
+      </div>
+      <form class="login-body" id="loginForm">
+        <p class="login-copy">Sign in to continue practicing. The demo credentials are already filled in.</p>
+        <label class="field">Username
+          <input name="username" value="wave2admin" autocomplete="username" required>
+        </label>
+        <label class="field">Password
+          <input name="password" type="password" value="demo" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn-block" type="submit">Log In</button>
+        <p class="login-note">No data leaves your browser. This is a local practice interface.</p>
+      </form>
+    </div>
+  </div>
+
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/screens.reports.js"></script>
+  <script src="assets/js/screens.users.js"></script>
+  <script src="assets/js/screens.campaigns.js"></script>
+  <script src="assets/js/screens.lists.js"></script>
+  <script src="assets/js/screens.scripts-filters.js"></script>
+  <script src="assets/js/screens.inbound.js"></script>
+  <script src="assets/js/screens.groups.js"></script>
+  <script src="assets/js/screens.remote.js"></script>
+  <script src="assets/js/screens.admin.js"></script>
+  <script src="assets/js/screens.timeclock.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>
