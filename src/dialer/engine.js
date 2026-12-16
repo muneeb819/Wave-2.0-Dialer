@@ -437,6 +437,7 @@ class DialerEngine extends EventEmitter {
     const k = this.knex;
     const now = new Date();
     const carrier = await this.resolveCarrier(campaign);
+    if (!carrier) throw httpError(503, 'No active carrier is configured. Add one under Admin > Carriers.');
     const callId = this.newCallId();
     const callerId = await this.resolveCallerId(campaign, lead.phone_number);
     await k('auto_calls').insert({
@@ -459,11 +460,6 @@ class DialerEngine extends EventEmitter {
       await this.pushAgent(agent.user);
     }
     this.publishAdmin({ event: 'call-sent', callId, campaign: campaign.campaign_id });
-    if (!carrier) {
-      this.log.warn?.(`[engine] campaign ${campaign.campaign_id}: no active carrier`);
-      setImmediate(() => this.serial(callId, () => this.onFailed({ callId, reason: 'ERI' })).catch(() => {}));
-      return callId;
-    }
     try {
       await this.driver.originateCustomer({
         callId, dialString: this.buildDialString(carrier, campaign, lead), callerId, timeoutSec: Number(campaign.dial_timeout) || 26,
@@ -1069,6 +1065,16 @@ class DialerEngine extends EventEmitter {
         ? Math.floor(ready * level) - pending
         : Math.floor((ready + busy) * level) - pending - busy;
       if (ready === 0 || lines <= 0) continue;
+      // Without a carrier nothing can be dialed; skip rather than burn leads.
+      if (!(await this.resolveCarrier(c))) {
+        const last = this.carrierWarned?.get(c.campaign_id) || 0;
+        if (Date.now() - last > 60000) {
+          (this.carrierWarned ||= new Map()).set(c.campaign_id, Date.now());
+          this.log.warn?.(`[engine] campaign ${c.campaign_id}: no active carrier, auto-dial skipped`);
+          this.publishAdmin({ event: 'warning', campaign: c.campaign_id, message: 'No active carrier: add one under Admin > Carriers.' });
+        }
+        continue;
+      }
       let toDial = Math.min(lines, 50);
       while (toDial > 0) {
         let h = await this.hopper.take(c.campaign_id);

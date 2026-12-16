@@ -231,7 +231,7 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
       ingroups: ingroups.map(g => ({ id: g.group_id, name: g.group_name, color: g.group_color })),
       pauseCodes,
       phone: u.phone_login || '',
-      sip: { wss: process.env.SIP_WSS || '', domain: process.env.SIP_DOMAIN || '' }
+      sip: { wss: process.env.SIP_WSS || '', domain: process.env.SIP_DOMAIN || '', iceServers: iceServers() }
     });
   }));
 
@@ -277,6 +277,15 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
   return r;
 
   function actor(req) { return { user: req.user.user, level: req.user.level, ip: ip(req) }; }
+}
+
+// SIP_ICE_SERVERS: JSON array of RTCIceServer objects, e.g.
+// [{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]
+function iceServers() {
+  try {
+    const v = JSON.parse(process.env.SIP_ICE_SERVERS || '[]');
+    return Array.isArray(v) ? v.filter(x => x && (typeof x.urls === 'string' || Array.isArray(x.urls))) : [];
+  } catch { return []; }
 }
 
 function idParam(v) {

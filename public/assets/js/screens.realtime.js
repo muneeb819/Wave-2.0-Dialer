@@ -10,7 +10,7 @@
 
   function statusPill(status) {
     var key = String(status || "").split(" ")[0].replace(/[^A-Z]/gi, "").toUpperCase();
-    return '<span class="status-pill status-' + ui.escape(key) + '">' + ui.escape(status) + "</span>";
+    return '<span class="status-pill ' + ui.escape(key) + '">' + ui.escape(status) + "</span>";
   }
 
   function liveHtml(live) {

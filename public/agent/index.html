@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#073f59">
+  <title>Wave Dialer Agent</title>
+  <link rel="stylesheet" href="agent.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><span class="w">WAVE</span><span class="d">dialer</span><span class="badge">AGENT</span></div>
+    <div class="bar-info" id="barInfo"></div>
+    <nav class="bar-links">
+      <a href="/" id="adminLink" hidden>Admin</a>
+      <button type="button" id="btnSignOut" class="link">Sign out</button>
+    </nav>
+  </header>
+
+  <!-- 1. Sign in -->
+  <section class="card narrow" id="viewSignIn" hidden>
+    <h1>Agent Sign In</h1>
+    <form id="formSignIn" autocomplete="on">
+      <label>User <input name="user" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" id="signInError" role="alert"></p>
+      <button type="submit" class="btn">Sign In</button>
+    </form>
+  </section>
+
+  <!-- 2. Campaign login -->
+  <section class="card narrow" id="viewLogin" hidden>
+    <h1>Campaign Login</h1>
+    <form id="formLogin">
+      <label>Phone Login <input name="phone" id="loginPhone" required placeholder="e.g. 8001"></label>
+      <label>Campaign <select name="campaign" id="loginCampaign" required></select></label>
+      <fieldset id="loginClosers" hidden><legend>Inbound groups to take calls from</legend><div id="closerList"></div></fieldset>
+      <fieldset id="webPhoneBox" hidden>
+        <legend>Web phone (optional)</legend>
+        <label class="check"><input type="checkbox" id="useWebPhone"> Use this browser as my phone</label>
+        <label>SIP Password <input type="password" id="sipPassword" autocomplete="off"></label>
+        <small>Registers extension <span id="sipExt"></span> over a secure WebSocket. The password is not saved.</small>
+      </fieldset>
+      <p class="error" id="loginError" role="alert"></p>
+      <div class="row">
+        <button type="submit" class="btn">Log In</button>
+        <button type="button" class="btn secondary" id="btnPunch">Timeclock</button>
+      </div>
+      <p class="muted" id="clockState"></p>
+    </form>
+  </section>
+
+  <!-- 3. Agent screen -->
+  <main id="viewAgent" hidden>
+    <section class="statusbar" id="statusBar">
+      <div class="status-main">
+        <span class="pill" id="stStatus">PAUSED</span>
+        <span id="stTimer" class="timer">00:00</span>
+        <span id="stCampaign" class="muted"></span>
+      </div>
+      <div class="status-phone"><span id="stPhone" class="muted"></span> <span id="stSip" class="muted"></span></div>
+      <div class="status-actions">
+        <button type="button" class="btn ok" id="btnReady">Go Ready</button>
+        <select id="pauseCode" aria-label="Pause code"><option value="">Pause (no code)</option></select>
+        <button type="button" class="btn warn" id="btnPause">Pause</button>
+        <button type="button" class="btn secondary" id="btnReconnect" title="Call my phone again">Call My Phone</button>
+        <button type="button" class="btn danger" id="btnLogout">Log Out</button>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="card" id="callCard">
+        <div class="card-head"><h2>Call</h2><span id="callInfo" class="muted"></span></div>
+        <div class="call-actions">
+          <form id="formManual" class="inline">
+            <input id="manualPhone" placeholder="Number to dial" inputmode="tel" pattern="[0-9+]{3,20}">
+            <button type="submit" class="btn">Manual Dial</button>
+          </form>
+          <button type="button" class="btn" id="btnDialNext">Dial Next Lead</button>
+          <button type="button" class="btn danger" id="btnHangup">Hang Up</button>
+          <button type="button" class="btn secondary" id="btnRecord">Record</button>
+          <span class="inline">
+            <select id="xferGroup" aria-label="Transfer to"></select>
+            <button type="button" class="btn secondary" id="btnXfer">Transfer</button>
+          </span>
+          <span class="inline">
+            <input id="dtmf" size="6" placeholder="DTMF" pattern="[0-9*#]{1,20}">
+            <button type="button" class="btn secondary" id="btnDtmf">Send</button>
+          </span>
+        </div>
+
+        <form id="formLead" class="lead-grid">
+          <input type="hidden" name="leadId">
+          <label>Phone <input name="phone" readonly></label>
+          <label>Lead ID <input name="leadIdShow" readonly></label>
+          <label>Title <input name="title" maxlength="10"></label>
+          <label>First Name <input name="first" maxlength="50"></label>
+          <label>Last Name <input name="last" maxlength="50"></label>
+          <label>Email <input name="email" type="email" maxlength="100"></label>
+          <label>Address <input name="address1" maxlength="100"></label>
+          <label>City <input name="city" maxlength="50"></label>
+          <label>State <input name="state" maxlength="10"></label>
+          <label>Postal Code <input name="postalCode" maxlength="20"></label>
+          <label>Alt Phone <input name="altPhone" maxlength="20"></label>
+          <label>Vendor Code <input name="vendorLeadCode" readonly></label>
+          <label class="span">Comments <textarea name="comments" rows="2" maxlength="1000"></textarea></label>
+          <div class="span row"><button type="submit" class="btn secondary" id="btnSaveLead">Save Lead</button><span class="muted" id="leadMeta"></span></div>
+        </form>
+      </section>
+
+      <section class="card" id="scriptCard">
+        <div class="card-head"><h2>Script</h2><span id="scriptName" class="muted"></span></div>
+        <div id="scriptBody" class="script">No script for this call.</div>
+      </section>
+    </div>
+
+    <section class="card" id="dispoCard" hidden>
+      <div class="card-head"><h2>Disposition</h2><span class="muted">Choose how the call ended</span></div>
+      <div id="dispoGrid" class="dispo-grid"></div>
+      <div class="dispo-extra" id="dispoCallback" hidden>
+        <label>Callback date and time <input type="datetime-local" id="cbWhen"></label>
+        <label class="check"><input type="checkbox" id="cbMine" checked> My callback only</label>
+      </div>
+      <label class="dispo-extra">Comments <input id="dispoComments" maxlength="255"></label>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="dispoPause"> Pause after this call</label>
+        <button type="button" class="btn ok" id="btnDispo" disabled>Submit</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>My Callbacks</h2><button type="button" class="link" id="btnCallbacks">Refresh</button></div>
+      <div id="callbacks" class="muted">Loading...</div>
+    </section>
+  </main>
+
+  <audio id="remoteAudio" autoplay></audio>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/jssip.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="agent.js"></script>
+</body>
+</html>
