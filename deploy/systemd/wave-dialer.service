@@ -1,0 +1,23 @@
+[Unit]
+Description=Wave Dialer (API, admin UI, agent console, dialer engine)
+After=network-online.target mariadb.service asterisk.service
+Wants=network-online.target
+
+[Service]
+User=wave-dialer
+Group=wave-dialer
+WorkingDirectory=/opt/wave-dialer
+ExecStartPre=/usr/bin/node --env-file=/etc/wave-dialer/wave.env scripts/migrate.js
+ExecStart=/usr/bin/node --env-file=/etc/wave-dialer/wave.env src/server.js
+Restart=on-failure
+RestartSec=5
+# Read access to Asterisk recordings for playback in the admin UI.
+SupplementaryGroups=asterisk
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/wave-dialer/data
+
+[Install]
+WantedBy=multi-user.target
