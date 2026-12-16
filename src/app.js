@@ -62,8 +62,15 @@ async function createApp(config, { knex, driver, logger = console, startEngine =
     }
   });
 
-  const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 1200, standardHeaders: 'draft-8', legacyHeaders: false });
-  app.use('/api/v1', apiLimiter, (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, csrfGuard(config), authMiddleware(sessions, config),
+  // A whole call-center floor often shares one public IP (NAT), so the per-IP ceiling is high
+  // and the real per-person limit is applied per signed-in user after authentication.
+  const limits = config.rateLimit || {};
+  const ipLimiter = rateLimit({ windowMs: 60 * 1000, limit: limits.ipPerMinute || 20000, standardHeaders: 'draft-8', legacyHeaders: false });
+  const userLimiter = rateLimit({
+    windowMs: 60 * 1000, limit: limits.userPerMinute || 600, standardHeaders: 'draft-8', legacyHeaders: false,
+    skip: req => !req.user, keyGenerator: req => 'u:' + req.user.user
+  });
+  app.use('/api/v1', ipLimiter, (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, csrfGuard(config), authMiddleware(sessions, config), userLimiter,
     buildApi({ knex, config, sessions, service, leads, engine, reports, bus, audit }));
 
   app.use(express.static(path.join(__dirname, '..', 'public'), { dotfiles: 'deny', index: 'index.html', maxAge: config.env === 'production' ? '1h' : 0 }));

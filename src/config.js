@@ -37,6 +37,11 @@ const config = {
     poolMax: int(env.DB_POOL_MAX, 10)
   },
 
+  rateLimit: {
+    ipPerMinute: int(env.RATE_LIMIT_IP_PER_MIN, 20000),
+    userPerMinute: int(env.RATE_LIMIT_USER_PER_MIN, 600)
+  },
+
   session: {
     ttlHours: int(env.SESSION_TTL_HOURS, 12),
     cookieName: env.SESSION_COOKIE || 'wave_sid',
