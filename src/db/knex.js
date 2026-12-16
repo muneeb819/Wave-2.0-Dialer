@@ -23,7 +23,7 @@ function createKnex(dbConfig) {
       client: 'mssql',
       connection: {
         server: c.host, port: c.port || 1433, user: c.user, password: c.password, database: c.database,
-        options: { encrypt: true, trustServerCertificate: false, useUTC: true }
+        options: { encrypt: true, trustServerCertificate: Boolean(c.trustServerCert), useUTC: true }
       },
       pool: { min: 0, max: c.poolMax }
     };

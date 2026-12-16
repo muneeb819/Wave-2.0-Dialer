@@ -32,6 +32,8 @@ const config = {
     database: env.DB_NAME || 'wavedialer',
     filename: env.DB_FILE || './data/wavedialer.sqlite',
     ssl: bool(env.DB_SSL, false),
+    // SQL Server only: accept a self-signed server certificate (encryption stays on).
+    trustServerCert: bool(env.DB_TRUST_SERVER_CERT, false),
     poolMax: int(env.DB_POOL_MAX, 10)
   },
 

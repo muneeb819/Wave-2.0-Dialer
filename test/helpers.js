@@ -10,7 +10,9 @@ const quiet = { info() {}, warn() {}, error() {}, log() {} };
 function testConfig(overrides = {}) {
   const db = process.env.TEST_DB === 'mysql'
     ? { client: 'mysql', host: '127.0.0.1', user: 'wave', password: 'wavepass', database: 'wave_test', poolMax: 5 }
-    : { client: 'sqlite', filename: ':memory:', poolMax: 1 };
+    : process.env.TEST_DB === 'mssql'
+      ? { client: 'mssql', host: '127.0.0.1', user: 'sa', password: process.env.TEST_MSSQL_PASSWORD || 'Wave_Test_Pass123', database: 'wave_test', trustServerCert: true, poolMax: 5 }
+      : { client: 'sqlite', filename: ':memory:', poolMax: 1 };
   return {
     env: 'test', port: 0, host: '127.0.0.1', publicOrigin: '', trustProxy: false, timezone: 'UTC',
     db,
@@ -30,6 +32,12 @@ async function setup(overrides) {
     await knex.raw('SET FOREIGN_KEY_CHECKS=0');
     const tables = await knex.raw('SHOW TABLES');
     for (const row of tables[0]) await knex.schema.dropTableIfExists(Object.values(row)[0]);
+  }
+  if (config.db.client === 'mssql') {
+    const fks = await knex.raw("SELECT name, OBJECT_NAME(parent_object_id) AS tbl FROM sys.foreign_keys");
+    for (const fk of fks) await knex.raw(`ALTER TABLE [${fk.tbl}] DROP CONSTRAINT [${fk.name}]`);
+    const tables = await knex.raw("SELECT name FROM sys.tables");
+    for (const row of tables) await knex.schema.dropTableIfExists(row.name);
   }
   const driver = new SimDriver({ autoEvents: false }, quiet);
   const ctx = await createApp(config, { knex, driver, logger: quiet, timers: false });
