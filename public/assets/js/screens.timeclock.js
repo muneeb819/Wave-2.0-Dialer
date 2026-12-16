@@ -67,7 +67,7 @@
       '<div class="clock-actions"><button type="button" class="btn btn-danger" data-action="clock-out">' + ui.icon("stop") + ' Clock Out</button></div>';
     } else {
       state = '<div class="clock-state">' +
-        '<div class="state-copy"><strong>Not clocked in</strong><span>Start a practice shift for ' + ui.escape(user.id) + ".</span></div>" +
+        '<div class="state-copy"><strong>Not clocked in</strong><span>Start a shift for ' + ui.escape(user.id) + ".</span></div>" +
         '<span class="badge badge-neutral">Clocked Out</span>' +
       "</div>" +
       '<div class="clock-actions"><button type="button" class="btn" data-action="clock-in">' + ui.icon("play") + ' Clock In</button></div>';
@@ -84,8 +84,8 @@
     var user = list.find(function (item) { return item.id === getSafeUser(); });
     if (!user && list[0]) user = list[0];
     if (!user) {
-      return ui.pageHead({ icon: "clock", title: "Timeclock", sub: "Agent clock in/out practice" }) +
-        '<div class="empty-state">' + ui.icon("clock") + "<h2>No users available</h2><p>Create a user before using the practice timeclock.</p></div>";
+      return ui.pageHead({ icon: "clock", title: "Timeclock", sub: "Agent clock in / clock out" }) +
+        '<div class="empty-state">' + ui.icon("clock") + "<h2>No users available</h2><p>Create a user before using the timeclock.</p></div>";
     }
     currentUser = user.id;
     var active = activePunchFor(user.id);
@@ -95,7 +95,7 @@
     return ui.pageHead({
       icon: "clock",
       title: "Timeclock",
-      sub: "Agent clock in / clock out practice",
+      sub: "Agent clock in / clock out",
       actions: '<a class="btn btn-secondary" href="#/reports">' + ui.icon("arrow-left") + " Back to Reports</a>"
     }) +
       '<div class="clock-layout">' +
@@ -116,14 +116,14 @@
           "</div>" +
         "</div>" +
         '<div class="punch-panel">' +
-          '<h2>About practice timeclock</h2>' +
-          '<p class="section-note">Clock in as an agent, watch the timer update, then clock out to create a completed punch. Punch records are saved in this browser for your next session.</p>' +
+          '<h2>About the timeclock</h2>' +
+          '<p class="section-note">Managers can clock agents in and out here. Agents can also punch from the agent screen. Times come from the server clock. User groups with Force Timeclock require a punch before campaign login.</p>' +
           '<div class="metric-grid">' +
             ui.metric("Users", list.length) +
             ui.metric("Punches", VI.data.state.punches.length) +
             ui.metric("Open", VI.data.state.punches.filter(function (punch) { return !punch.out; }).length) +
           "</div>" +
-          '<div class="note-box"><strong>Tip:</strong> Use the top navigation Timeclock link any time. Sidebar administration screens stay available while you practice.</div>' +
+          '<div class="note-box"><strong>Tip:</strong> The Timeclock report under Reports shows hours per agent for any date range.</div>' +
           (active ? '<div class="note-box callout-success"><strong>This agent is clocked in.</strong> The elapsed timer updates every second.</div>' : "") +
         "</div>" +
       "</div>";
@@ -136,32 +136,21 @@
     }
   });
 
-  VI.actions["clock-in"] = function () {
+  function punch(expectOpen) {
     var user = users().find(function (item) { return item.id === currentUser; });
-    if (!user) {
-      ui.showToast("Select an agent first.", "error");
+    if (!user) { ui.showToast("Select an agent first.", "error"); return; }
+    if (Boolean(activePunchFor(user.id)) !== expectOpen) {
+      ui.showToast(expectOpen ? "No open shift to clock out from." : "This agent is already clocked in.", "error");
       return;
     }
-    if (activePunchFor(user.id)) {
-      ui.showToast("This agent is already clocked in.", "error");
-      return;
-    }
-    VI.data.state.punches.push({ id: "P-" + Date.now(), user: user.id, in: new Date().toISOString(), out: null });
-    VI.data.save();
-    ui.showToast("Clocked in as user " + user.id + ".");
-    VI.go("timeclock");
-  };
+    // The server records the time, so punches cannot be back-dated from the browser.
+    VI.api.post("/timeclock/punch", { user: user.id }).then(function (res) {
+      ui.showToast(res.state === "IN" ? "Clocked in user " + user.id + "." :
+        "Clocked out user " + user.id + ". Duration: " + ui.formatDuration(new Date(res.out) - new Date(res.in)) + ".");
+      VI.data.reset();
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
+  }
 
-  VI.actions["clock-out"] = function () {
-    var user = users().find(function (item) { return item.id === currentUser; });
-    var punch = user ? activePunchFor(user.id) : null;
-    if (!user || !punch) {
-      ui.showToast("No open shift to clock out from.", "error");
-      return;
-    }
-    punch.out = new Date().toISOString();
-    VI.data.save();
-    ui.showToast("Clocked out user " + user.id + ". Duration: " + ui.formatDuration(new Date(punch.out) - new Date(punch.in)) + ".");
-    VI.go("timeclock");
-  };
+  VI.actions["clock-in"] = function () { punch(false); };
+  VI.actions["clock-out"] = function () { punch(true); };
 })();

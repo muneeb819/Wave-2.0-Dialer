@@ -118,10 +118,12 @@
     ui.openDialog({
       title: editing ? "Modify Filter " + filter.id : "Add A New Filter",
       icon: editing ? "edit" : "filters",
-      body: '<p class="dialog-intro">Lead filters can block or route leads before they reach an agent.</p><div class="form-grid">' +
+      body: '<p class="dialog-intro">A lead filter limits which leads the hopper loads for a campaign. Pick it on the campaign\'s Lead Filter setting.</p><div class="form-grid">' +
         ui.field({ label: "Filter ID", name: "id", value: editing ? filter.id : "", required: !editing, disabled: editing, pattern: "[A-Za-z0-9_-]{2,30}", placeholder: "e.g. DROP72HOUR" }) +
         ui.field({ label: "Filter Name", name: "name", value: editing ? filter.name : "", required: true, placeholder: "Filter name" }) +
         ui.field({ label: "Admin Group", name: "group", type: "select", value: editing ? filter.group : "---ALL---", options: adminGroupOptions(editing ? filter.group : "---ALL---"), span: true }) +
+        ui.field({ label: "Filter Rule", name: "rule", type: "textarea", rows: 6, value: editing ? filter.rule || "" : "", span: true, placeholder: "state IN CA,NV,AZ\ncalled_count < 5\nlast_called_hours > 72",
+          hint: "One condition per line, all must match. Fields: status, state, city, postal_code, country_code, vendor_lead_code, source_id, called_count, phone_code, list_id, email, first_name, last_name, gmt_offset, last_called_hours. Operators: = != < <= > >= IN, NOT IN, LIKE, NOT LIKE (% wildcard)." }) +
       "</div>",
       submitLabel: editing ? "Save Filter" : "Add Filter",
       onSubmit: function (form) {
@@ -129,7 +131,8 @@
         var record = {
           id: editing ? filter.id : String(data.get("id") || "").trim(),
           name: String(data.get("name") || "").trim(),
-          group: String(data.get("group") || "---ALL---")
+          group: String(data.get("group") || "---ALL---"),
+          rule: String(data.get("rule") || "").trim()
         };
         if (!record.id || !record.name) {
           ui.showToast("Filter ID and name are required.", "error");
@@ -166,6 +169,7 @@
         { label: "Filter ID", key: "id" },
         { label: "Filter Name", key: "name" },
         { label: "Admin Group", key: "group" },
+        { label: "Rule", key: "rule", render: function (row) { return '<code>' + ui.escape(String(row.rule || "").replace(/\n/g, " AND ")) + "</code>"; } },
         { label: "Modify", sort: false, render: function (row) {
           return '<button type="button" class="row-link" data-action="edit-filter" data-id="' + ui.escape(row.id) + '">MODIFY</button>';
         } }
@@ -182,7 +186,7 @@
         '<div class="search-box">' + ui.icon("search") + '<input type="search" data-search-for="filtersTable" placeholder="Search filters" aria-label="Search filters"></div>' +
         '<span class="spacer"></span><span class="result-count"><span data-count-for="filtersTable">' + filters.length + "</span> filters shown</span>" +
       "</div>" + table +
-      '<p class="section-note mt-12">Filters are sample records for navigation practice. No calls are routed in this demo.</p>';
+      '<p class="section-note mt-12">Filters are checked when the hopper loads leads. A rule with a mistake is refused when you save it.</p>';
   }
 
   VI.actions["edit-script"] = function (button) {

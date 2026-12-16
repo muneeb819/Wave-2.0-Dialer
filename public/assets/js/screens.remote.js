@@ -22,11 +22,12 @@
     ui.openDialog({
       title: editing ? "Modify Remote Agent " + agent.user : "Add New Remote Agents",
       icon: "remote",
-      body: '<p class="dialog-intro">Remote agents take calls from outside the call center and connect through a conference extension.</p><div class="form-grid">' +
-        ui.field({ label: "User", name: "user", value: editing ? agent.user : "", required: true, pattern: "[0-9]{3,10}", disabled: editing, placeholder: "e.g. 1040" }) +
-        ui.field({ label: "Lines", name: "lines", type: "number", value: editing ? agent.lines : "1", min: 1, max: 10 }) +
-        ui.field({ label: "Server", name: "server", type: "select", value: editing ? agent.server : "wave1", options: ["wave1", "wavedb"] }) +
-        ui.field({ label: "Conference Extension", name: "conf", value: editing ? agent.conf : "8600", pattern: "[0-9]{3,8}" }) +
+      body: '<p class="dialog-intro">A remote agent is an outside phone (mobile, landline or another PBX) that the dialer calls for each answered lead. While ACTIVE it counts as a ready agent in its campaign and every call is logged as status RA unless the campaign has a different default.</p><div class="form-grid">' +
+        ui.field({ label: "User", name: "user", value: editing ? agent.user : "", required: true, pattern: "[A-Za-z0-9_.-]{2,20}", disabled: editing, placeholder: "e.g. 1040", hint: "An existing user ID." }) +
+        ui.field({ label: "Lines", name: "lines", type: "number", value: editing ? agent.lines : "1", min: 1, max: 50, hint: "Simultaneous calls. Each line counts as one agent." }) +
+        ui.field({ label: "Server", name: "server", type: "select", value: editing ? agent.server : ((VI.data.state.admin.servers[0] || {}).id || ""), options: ui.optionsFrom(VI.data.state.admin.servers) }) +
+        ui.field({ label: "Number To Call", name: "conf", value: editing ? agent.conf : "", pattern: "[0-9]{0,20}", placeholder: "4155550123", hint: "Dialed through the default carrier." }) +
+        ui.field({ label: "Dial String (optional)", name: "dialString", value: editing ? agent.dialString || "" : "", placeholder: "PJSIP/{number}@mytrunk", hint: "Overrides the carrier. {number} is replaced with the number above." }) +
         ui.field({ label: "Group", name: "group", type: "select", value: editing ? agent.group : "---ALL---", options: remoteGroupOptions(editing ? agent.group : "---ALL---") }) +
         ui.field({ label: "Status", name: "status", type: "select", value: editing ? agent.status : "ACTIVE", options: ["ACTIVE", "INACTIVE"] }) +
         ui.field({ label: "Campaign", name: "campaign", type: "select", value: editing ? agent.campaign : (VI.data.state.campaigns[0] ? VI.data.state.campaigns[0].id : ""), options: campaignOptions(), span: true }) +
@@ -37,7 +38,8 @@
         var record = {
           user: editing ? agent.user : String(data.get("user") || "").trim(),
           lines: String(data.get("lines") || "1"),
-          server: String(data.get("server") || "wave1"),
+          server: String(data.get("server") || ""),
+          dialString: String(data.get("dialString") || "").trim(),
           conf: String(data.get("conf") || ""),
           group: String(data.get("group") || "---ALL---"),
           status: String(data.get("status") || "ACTIVE"),
@@ -53,7 +55,7 @@
         }
         if (editing) {
           var index = VI.data.state.remoteAgents.findIndex(function (item) { return item.user === agent.user; });
-          if (index !== -1) VI.data.state.remoteAgents[index] = record;
+          if (index !== -1) VI.data.state.remoteAgents[index] = Object.assign({}, agent, record);
           ui.showToast("Remote agent " + record.user + " updated.");
         } else {
           VI.data.state.remoteAgents.push(record);
@@ -117,7 +119,7 @@
         { label: "User", key: "user" },
         { label: "Lines", key: "lines", className: "num", sortType: "num" },
         { label: "Server", key: "server" },
-        { label: "Conf Exten", key: "conf" },
+        { label: "Number", key: "conf" },
         { label: "Group", key: "group" },
         { label: "Status", key: "status", render: function (row) { return ui.badge(row.status, { label: row.status }); } },
         { label: "Campaign", key: "campaign" },

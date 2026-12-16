@@ -37,7 +37,7 @@
     },
     {
       title: "Other Reports and Links",
-      links: ["Server Performance Report", "Maximum System Stats"]
+      links: ["Server Performance Report", "Maximum System Stats", "Admin Change Log"]
     }
   ];
 
@@ -82,19 +82,23 @@
         { label: "Outbound", key: "outbound", className: "nowrap", render: function (row) { return linkCell(row.id, "OUTBOUND", row.outbound); } },
         { label: "Inbound", key: "inbound", className: "nowrap", render: function (row) { return linkCell(row.id, "INBOUND", row.inbound); } }
       ],
-      footNote: "<span>Server totals: " + state.servers.length + " nodes &middot; 109 active channels &middot; 25 agents waiting</span><span>Load values are sample data.</span>"
+      footNote: "<span>Server totals: " + state.servers.length + " node" + (state.servers.length === 1 ? "" : "s") + " &middot; " +
+        state.servers.reduce(function (sum, row) { return sum + Number(row.chan || 0); }, 0) + " active channels &middot; " +
+        state.servers.reduce(function (sum, row) { return sum + Number(row.agent || 0); }, 0) + " agents logged in</span><span>Telephony: " +
+        ui.escape(VI.data.telephony ? (VI.data.telephony.driver + " " + (VI.data.telephony.connected ? "connected" : "not connected")) : "unknown") + "</span>"
     });
 
     return ui.pageHead({
       icon: "reports",
       title: "Server Stats and Reports",
       sub: "(System Summary)",
-      actions: '<button type="button" class="btn btn-secondary" data-action="refresh-servers">' + ui.icon("refresh") + " Refresh</button>"
+      actions: '<a class="btn" href="#/realtime">' + ui.icon("reports") + ' Real-Time Report</a>' +
+        '<button type="button" class="btn btn-secondary" data-action="refresh-servers">' + ui.icon("refresh") + " Refresh</button>"
     }) +
       '<div class="reports-grid"><div class="reports-col">' + left + '</div><div class="reports-col">' + right + "</div></div>" +
       '<section class="server-section" aria-labelledby="server-stats-heading">' +
         '<div class="server-section-head"><h2 class="section-title" id="server-stats-heading">Server Statistics</h2>' +
-          '<span class="live-dot">Sample data</span></div>' +
+          '<a class="live-dot" href="#/realtime">Live &middot; Open Real-Time</a></div>' +
         table +
       "</section>";
   };

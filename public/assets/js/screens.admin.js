@@ -23,7 +23,9 @@
     },
     phones: {
       dataKey: "phones", title: "Phones", icon: "phone", description: "Registered agent phone extensions.",
-      columns: cols([{ key: "id", label: "Extension" }, { key: "name", label: "Name" }, { key: "server", label: "Server" }, { key: "status", label: "Status" }])
+      columns: cols([{ key: "id", label: "Extension" }, { key: "name", label: "Name" }, { key: "server", label: "Server" }, { key: "status", label: "Status", options: ["ACTIVE", "INACTIVE", "SUSPENDED"] },
+        { key: "protocol", label: "Protocol", options: ["PJSIP", "SIP", "IAX2", "Local", "EXTERNAL"] },
+        { key: "dialString", label: "Dial String", formOnly: true, hint: "Blank = PROTOCOL/extension. EXTERNAL phones use e.g. PJSIP/{number}@carrier." }])
     },
     templates: {
       dataKey: "templates", title: "Templates", icon: "scripts", description: "Reusable agent screen and campaign templates.",
@@ -31,18 +33,19 @@
     },
     carriers: {
       dataKey: "carriers", title: "Carriers", icon: "carrier", description: "SIP carriers and outbound trunks.",
-      columns: cols([{ key: "id", label: "ID" }, { key: "name", label: "Name" }, { key: "protocol", label: "Protocol" }, { key: "active", label: "Active" }])
+      columns: cols([{ key: "id", label: "ID" }, { key: "name", label: "Name" }, { key: "protocol", label: "Protocol", options: ["PJSIP", "SIP", "IAX2", "Local"] }, { key: "active", label: "Active" },
+        { key: "dialString", label: "Dial String", hint: "Use {number} for the dialed number, e.g. PJSIP/{number}@mytrunk" }, { key: "prefix", label: "Dial Prefix" }])
     },
     servers: {
       dataKey: "servers", title: "Servers", icon: "server", description: "Asterisk and database server inventory.",
-      columns: cols([{ key: "id", label: "Server" }, { key: "name", label: "Name" }, { key: "ip", label: "IP" }, { key: "active", label: "Active" }, { key: "load", label: "Load" }])
+      columns: cols([{ key: "id", label: "Server" }, { key: "name", label: "Name" }, { key: "ip", label: "IP" }, { key: "active", label: "Active" }, { key: "load", label: "Load", readOnly: true }])
     },
     conferences: {
       dataKey: "conferences", title: "Conferences", icon: "conference", description: "Conference rooms used for remote agents and transfers.",
       columns: cols([{ key: "id", label: "Extension" }, { key: "name", label: "Name" }, { key: "server", label: "Server" }])
     },
     "system-settings": {
-      dataKey: "systemSettings", title: "System Settings", icon: "settings", description: "Global system values used throughout this practice install.",
+      dataKey: "systemSettings", title: "System Settings", icon: "settings", description: "Global values such as company_name, default_local_gmt and allow_manual_dial_dnc.",
       columns: cols([{ key: "id", label: "Setting ID" }, { key: "name", label: "Setting" }, { key: "value", label: "Value" }])
     },
     "screen-labels": {
@@ -55,7 +58,8 @@
     },
     "system-statuses": {
       dataKey: "systemStatuses", title: "System Statuses", icon: "check", description: "System-wide dispositions and selectable call outcomes.",
-      columns: cols([{ key: "id", label: "Status" }, { key: "name", label: "Description" }, { key: "selectable", label: "Selectable" }])
+      columns: cols([{ key: "id", label: "Status" }, { key: "name", label: "Description" }, { key: "selectable", label: "Selectable" },
+        { key: "humanAnswered", label: "Human Answered" }, { key: "sale", label: "Sale" }, { key: "dnc", label: "DNC" }, { key: "callback", label: "Callback" }, { key: "completed", label: "Completed" }])
     },
     "status-groups": {
       dataKey: "statusGroups", title: "Status Groups", icon: "lists", description: "Grouped statuses used in reporting and call routing.",
@@ -63,11 +67,11 @@
     },
     "cid-groups": {
       dataKey: "cidGroups", title: "CID Groups", icon: "phone", description: "Caller ID number groups.",
-      columns: cols([{ key: "id", label: "CID Group" }, { key: "name", label: "Name" }, { key: "numbers", label: "Numbers" }])
+      columns: cols([{ key: "id", label: "CID Group" }, { key: "name", label: "Name" }, { key: "numbers", label: "Numbers", hint: "Comma separated caller ID numbers, rotated per call." }])
     },
     voicemail: {
       dataKey: "voicemail", title: "Voicemail", icon: "mail", description: "Voicemail boxes and their servers.",
-      columns: cols([{ key: "id", label: "Voicemail ID" }, { key: "name", label: "Name" }, { key: "server", label: "Server" }, { key: "active", label: "Active" }])
+      columns: cols([{ key: "id", label: "Voicemail ID" }, { key: "name", label: "Name" }, { key: "server", label: "Server" }, { key: "active", label: "Active" }, { key: "email", label: "Email" }])
     },
     "audio-store": {
       dataKey: "audioStore", title: "Audio Store", icon: "audio", description: "Prompts and audio files available on the server.",
@@ -83,15 +87,15 @@
     },
     "settings-containers": {
       dataKey: "settingsContainers", title: "Settings Containers", icon: "box", description: "Containers that bundle related system settings.",
-      columns: cols([{ key: "id", label: "Container ID" }, { key: "name", label: "Name" }, { key: "entries", label: "Entries" }])
+      columns: cols([{ key: "id", label: "Container ID" }, { key: "name", label: "Name" }, { key: "entries", label: "Entries" }, { key: "content", label: "Content", formOnly: true, textarea: true }])
     },
     "ip-lists": {
       dataKey: "ipLists", title: "IP Lists", icon: "network", description: "Allowed and denied IP address lists.",
-      columns: cols([{ key: "id", label: "List ID" }, { key: "name", label: "Name" }, { key: "entries", label: "Entries" }])
+      columns: cols([{ key: "id", label: "List ID" }, { key: "name", label: "Name" }, { key: "entries", label: "Entries" }, { key: "ips", label: "IP Addresses", formOnly: true, hint: "Comma separated IPs or CIDR ranges." }])
     },
     "queue-groups": {
       dataKey: "queueGroups", title: "Queue Groups", icon: "queue", description: "Queue groupings used by inbound reports.",
-      columns: cols([{ key: "id", label: "Queue Group" }, { key: "name", label: "Name" }, { key: "active", label: "Active" }])
+      columns: cols([{ key: "id", label: "Queue Group" }, { key: "name", label: "Name" }, { key: "active", label: "Active" }, { key: "ingroups", label: "In-Groups", hint: "Space separated in-group IDs." }])
     }
   };
 
@@ -143,7 +147,7 @@
       sub: "Server, dial plan and system configuration"
     }) +
       '<div class="admin-grid">' + tiles + "</div>" +
-      '<p class="section-note mt-12">All administration modules are practice screens. Changes are stored in this browser and can be reset from the sidebar.</p>';
+      '<p class="section-note mt-12">Changes are saved to the Wave Dialer database and reach the dialer within a few seconds. Carriers, servers and system settings need user level 9.</p>';
   }
 
   VI.adminCatalog = adminCatalog;
@@ -159,14 +163,17 @@
     var meta = adminCatalog[key];
     var editing = Boolean(record);
     if (!meta) return;
-    var fields = meta.columns.map(function (column) {
-      var isYesNo = column.key === "active" || column.key === "selectable";
+    var YN = ["active", "selectable", "humanAnswered", "sale", "dnc", "callback", "completed"];
+    var fields = meta.columns.filter(function (column) { return !column.readOnly; }).map(function (column) {
+      var isYesNo = YN.indexOf(column.key) !== -1;
       return ui.field({
         label: column.label,
         name: column.key,
-        type: isYesNo ? "select" : "text",
-        options: isYesNo ? [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }] : null,
-        value: editing ? record[column.key] : (isYesNo ? "Y" : ""),
+        type: isYesNo || column.options ? "select" : column.textarea ? "textarea" : "text",
+        options: isYesNo ? [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }] : column.options || null,
+        hint: column.hint,
+        span: column.textarea || column.formOnly,
+        value: editing ? record[column.key] : (isYesNo ? (column.key === "active" || column.key === "selectable" ? "Y" : "N") : column.options ? column.options[0] : ""),
         required: column.key === "id" || (column.key === "name" && meta.columns.some(function (item) { return item.key === "name"; })),
         disabled: editing && column.key === "id"
       });
@@ -180,7 +187,7 @@
         var data = new FormData(form);
         var values = {};
         meta.columns.forEach(function (column) {
-          values[column.key] = String(data.get(column.key) || "").trim();
+          if (!column.readOnly) values[column.key] = String(data.get(column.key) || "").trim();
         });
         if (!values.id) {
           ui.showToast("An ID is required.", "error");
@@ -193,7 +200,7 @@
         }
         if (editing) {
           var index = rows.findIndex(function (item) { return item.id === record.id; });
-          if (index !== -1) rows[index] = values;
+          if (index !== -1) rows[index] = Object.assign({}, record, values);
           ui.showToast(meta.title + " record updated.");
         } else {
           rows.push(values);
@@ -219,7 +226,7 @@
         return 'data-search="' + ui.escape(meta.columns.map(function (column) { return row[column.key]; }).join(" ")) + '"';
       },
       actionsHeader: "Modify",
-      columns: meta.columns.map(function (column) {
+      columns: meta.columns.filter(function (column) { return !column.formOnly; }).map(function (column) {
         return {
           label: column.label,
           key: column.key,
@@ -246,7 +253,7 @@
         '<div class="search-box">' + ui.icon("search") + '<input type="search" data-search-for="' + tableId + '" placeholder="Search ' + ui.escape(meta.title.toLowerCase()) + '" aria-label="Search records"></div>' +
         '<span class="spacer"></span><span class="result-count"><span data-count-for="' + tableId + '">' + rows.length + "</span> records</span>" +
       "</div>" + table +
-      '<p class="section-note mt-12">Changes are saved locally for practice. This screen is not connected to a live ViciDial server.</p>';
+      '<p class="section-note mt-12">Changes are saved to the Wave Dialer database and logged in the admin change log.</p>';
   }
 
   VI.actions["edit-admin-record"] = function (button) {

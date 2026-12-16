@@ -137,7 +137,14 @@ class LeadService {
     const k = this.knex;
     const list = await k('lists').where('list_id', listId).first();
     if (!list) throw httpError(400, 'Choose a destination list.');
-    const delim = { comma: ',', tab: '\t', pipe: '|' }[delimiter] || ',';
+    let delim = { comma: ',', tab: '\t', pipe: '|' }[delimiter];
+    if (!delim) {
+      // auto: pick the most frequent of tab, pipe, comma on the first line
+      const first = buffer.subarray(0, 4096).toString('utf8').split(/\r?\n/)[0] || '';
+      const counts = [['\t', (first.match(/\t/g) || []).length], ['|', (first.match(/\|/g) || []).length], [',', (first.match(/,/g) || []).length]];
+      counts.sort((a, b) => b[1] - a[1]);
+      delim = counts[0][1] > 0 ? counts[0][0] : ',';
+    }
     status = String(status || 'NEW').toUpperCase().slice(0, 10);
     const parser = Readable.from(buffer).pipe(parse({ delimiter: delim, relax_column_count: true, skip_empty_lines: true, trim: true, bom: true, max_record_size: 65536 }));
     let mapping = null;

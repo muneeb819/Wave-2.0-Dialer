@@ -2,6 +2,7 @@
 const { resources } = require('./registry');
 const { hashPassword } = require('../auth/passwords');
 const { toDate, httpError, newId } = require('../lib/util');
+const { parseRule } = require('../dialer/filters');
 
 // Generic CRUD for the collections in registry.js, plus per-resource hooks.
 class ResourceService {
@@ -177,6 +178,9 @@ class ResourceService {
         const open = await this.knex('timeclock').where({ user }).whereNull('punch_out').first();
         if (open) throw httpError(409, 'This agent is already clocked in.');
       }
+    }
+    if (r.key === 'filters' && row.rule !== undefined) {
+      try { parseRule(row.rule); } catch (e) { throw httpError(400, e.message); }
     }
     if (r.key === 'campaigns' && row.auto_dial_level !== undefined) row.current_dial_level = null;
     if (r.key === 'campaignConfig.statuses' && !row.campaign_id && !existing) row.campaign_id = '---ALL---';

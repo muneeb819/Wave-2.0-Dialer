@@ -75,123 +75,176 @@
     });
   }
 
-  function nextLeadId() {
-    var highest = 10000;
-    VI.data.state.leads.forEach(function (lead) {
-      var n = parseInt(String(lead.id).replace(/[^0-9]/g, ""), 10);
-      if (!isNaN(n) && n > highest) highest = n;
+  function leadTableHtml(rows, id, empty) {
+    return ui.table({
+      id: id,
+      compact: true,
+      rows: rows,
+      emptyMessage: empty || "No leads found.",
+      columns: [
+        { label: "Lead ID", key: "id", sortType: "num", render: function (row) { return '<button type="button" class="row-link" data-action="view-lead" data-id="' + ui.escape(row.id) + '">' + ui.escape(row.id) + "</button>"; } },
+        { label: "Phone", key: "phone", className: "nowrap" },
+        { label: "Name", key: "last", render: function (row) { return ui.escape([row.first, row.last].filter(Boolean).join(" ") || "—"); } },
+        { label: "List", key: "list", sortType: "num" },
+        { label: "Campaign", key: "campaign" },
+        { label: "Status", key: "status", render: function (row) { return leadStatusBadge(row.status); } },
+        { label: "Calls", key: "calledCount", className: "num", sortType: "num" },
+        { label: "Last Call", key: "lastCall", className: "nowrap", render: function (row) { return row.lastCall ? ui.escape(row.lastCall) : '<span class="cell-muted">&mdash;</span>'; } }
+      ]
     });
-    return "L-" + (highest + 1);
   }
 
-  function openLeadDialog() {
+  function statusOptions() {
+    var seen = {};
+    var out = [];
+    (VI.data.state.admin.systemStatuses || []).concat(VI.data.state.campaignConfig.statuses || []).forEach(function (row) {
+      var code = row.status || row.id;
+      if (code && !seen[code]) { seen[code] = true; out.push({ value: code, label: code + (row.name ? " - " + row.name : "") }); }
+    });
+    if (!seen.NEW) out.unshift({ value: "NEW", label: "NEW - New Lead" });
+    return out;
+  }
+
+  function openLeadDialog(existing) {
     var listValues = listOptions();
+    var editing = Boolean(existing);
+    var lead = existing || {};
     ui.openDialog({
-      title: "Add A New Lead",
+      title: editing ? "Modify Lead " + lead.id : "Add A New Lead",
       icon: "user-plus",
       wide: true,
-      body: '<p class="dialog-intro">Add a lead to one of the practice lists. The lead will be available in lead search.</p>' +
+      body: '<p class="dialog-intro">' + (editing ? "Update this lead. Changes apply immediately to the dialer." : "Add a lead to a list. The server assigns the lead ID.") + "</p>" +
         '<div class="form-grid">' +
-          ui.field({ label: "Lead ID", name: "id", value: nextLeadId(), required: true, pattern: "[A-Za-z0-9-]{3,20}" }) +
-          ui.field({ label: "Phone Number", name: "phone", required: true, pattern: "[0-9]{7,15}", placeholder: "14155550113", hint: "Digits only, 7 to 15 characters." }) +
-          ui.field({ label: "First Name", name: "first", placeholder: "First name" }) +
-          ui.field({ label: "Last Name", name: "last", placeholder: "Last name" }) +
-          ui.field({ label: "List", name: "list", type: "select", value: listValues[0] ? listValues[0].value : "", options: listValues }) +
-          ui.field({ label: "Status", name: "status", type: "select", value: "NEW", options: ["NEW", "CALLBK", "SALE", "NA", "DROP"] }) +
-          ui.field({ label: "Campaign", name: "campaign", type: "select", value: VI.data.state.campaigns[0] ? VI.data.state.campaigns[0].id : "", options: campaignOptions() }) +
-          ui.field({ label: "Comments", name: "comments", placeholder: "Optional note" }) +
+          ui.field({ label: "Phone Number", name: "phone", value: lead.phone || "", required: true, pattern: "[0-9]{3,18}", placeholder: "4155550113", hint: "Digits only." }) +
+          ui.field({ label: "Phone Code", name: "phoneCode", value: lead.phoneCode || "", pattern: "[0-9]{0,10}", placeholder: "1" }) +
+          ui.field({ label: "First Name", name: "first", value: lead.first || "", placeholder: "First name" }) +
+          ui.field({ label: "Last Name", name: "last", value: lead.last || "", placeholder: "Last name" }) +
+          ui.field({ label: "List", name: "list", type: "select", value: lead.list || (listValues[0] ? listValues[0].value : ""), options: listValues }) +
+          ui.field({ label: "Status", name: "status", type: "select", value: lead.status || "NEW", options: statusOptions() }) +
+          ui.field({ label: "Email", name: "email", value: lead.email || "", type: "email" }) +
+          ui.field({ label: "Alt Phone", name: "altPhone", value: lead.altPhone || "", pattern: "[0-9]{0,18}" }) +
+          ui.field({ label: "Address", name: "address1", value: lead.address1 || "" }) +
+          ui.field({ label: "City", name: "city", value: lead.city || "" }) +
+          ui.field({ label: "State", name: "state", value: lead.state || "" }) +
+          ui.field({ label: "Postal Code", name: "postalCode", value: lead.postalCode || "" }) +
+          ui.field({ label: "Vendor Lead Code", name: "vendorLeadCode", value: lead.vendorLeadCode || "" }) +
+          ui.field({ label: "GMT Offset", name: "gmtOffset", value: lead.gmtOffset || "", placeholder: "-5.00", hint: "Blank uses the dialer time zone." }) +
+          ui.field({ label: "Comments", name: "comments", value: lead.comments || "", span: true }) +
         "</div>",
-      submitLabel: "Add Lead",
+      submitLabel: editing ? "Save Lead" : "Add Lead",
       onSubmit: function (form) {
         var data = new FormData(form);
-        var record = {
-          id: String(data.get("id") || "").trim(),
-          phone: String(data.get("phone") || "").trim(),
-          first: String(data.get("first") || "").trim(),
-          last: String(data.get("last") || "").trim(),
-          list: String(data.get("list") || ""),
-          status: String(data.get("status") || "NEW"),
-          lastCall: "",
-          campaign: String(data.get("campaign") || "")
-        };
-        if (!record.id || !record.phone) {
-          ui.showToast("Lead ID and phone number are required.", "error");
-          return false;
-        }
-        if (VI.data.state.leads.some(function (lead) { return lead.id === record.id; })) {
-          ui.showToast("That lead ID already exists.", "error");
-          return false;
-        }
-        VI.data.state.leads.push(record);
-        var list = VI.data.state.lists.find(function (item) { return item.id === record.list; });
-        if (list) list.leadsCount = Number(list.leadsCount || 0) + 1;
-        VI.data.save();
-        ui.showToast("Lead " + record.id + " added.");
-        VI.go("lists/search-lead");
+        var body = {};
+        ["phone", "phoneCode", "first", "last", "list", "status", "email", "altPhone", "address1", "city", "state", "postalCode", "vendorLeadCode", "gmtOffset", "comments"].forEach(function (key) {
+          body[key] = String(data.get(key) || "").trim();
+        });
+        if (!body.phone) { ui.showToast("A phone number is required.", "error"); return false; }
+        var call = editing ? VI.api.put("/leads/" + encodeURIComponent(lead.id), body) : VI.api.post("/leads", body);
+        call.then(function (res) {
+          ui.showToast((editing ? "Lead " : "Lead ") + res.lead.id + (editing ? " saved." : " added."));
+          VI.data.counts.leads += editing ? 0 : 1;
+          VI.data.reset().then(function () { VI.go("lists/search-lead"); });
+        }).catch(function (error) { ui.showToast(error.message, "error"); });
       }
     });
+  }
+
+  function openLeadDetail(id) {
+    VI.api.get("/leads/" + encodeURIComponent(id)).then(function (res) {
+      var lead = res.lead;
+      var calls = ui.table({
+        id: "leadCallsTable", compact: true, rows: res.calls, emptyMessage: "No calls yet.",
+        columns: [
+          { label: "Date", key: "date", className: "nowrap" }, { label: "Dir", key: "direction" }, { label: "Campaign / Group", key: "campaign", render: function (r) { return ui.escape(r.ingroup || r.campaign || ""); } },
+          { label: "Agent", key: "user" }, { label: "Status", key: "status" }, { label: "Length", key: "length", className: "num" }, { label: "Term", key: "term" }
+        ]
+      });
+      var recs = res.recordings.length ? '<h3>Recordings</h3><ul class="plain-list">' + res.recordings.map(function (r) {
+        return '<li>' + ui.escape(r.date + " · " + (r.user || "") + " · " + r.length + "s") + ' <audio controls preload="none" src="/api/v1/recordings/' + encodeURIComponent(r.id) + '/audio"></audio></li>';
+      }).join("") + "</ul>" : "";
+      var cbs = res.callbacks.length ? '<h3>Callbacks</h3><ul class="plain-list">' + res.callbacks.map(function (c) {
+        return "<li>" + ui.escape(c.when + " · " + c.status + " · " + c.recipient + " " + (c.user || "") + " " + (c.comments || "")) + "</li>";
+      }).join("") + "</ul>" : "";
+      ui.openDialog({
+        title: "Lead " + lead.id,
+        icon: "user",
+        wide: true,
+        submitLabel: "Modify Lead",
+        cancelLabel: "Close",
+        body: '<div class="metric-grid">' + ui.metric("Phone", ui.escape(lead.phone)) + ui.metric("Name", ui.escape([lead.first, lead.last].join(" ").trim() || "—")) +
+          ui.metric("Status", ui.escape(lead.status)) + ui.metric("List", ui.escape(lead.list)) + ui.metric("Called", lead.calledCount) + "</div>" +
+          "<h3>Call History</h3>" + calls + recs + cbs,
+        onSubmit: function () { window.setTimeout(function () { openLeadDialog(lead); }, 30); }
+      });
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
   }
 
   function openDncDialog() {
     ui.openDialog({
       title: "Add DNC Number",
       icon: "phone-off",
-      body: '<p class="dialog-intro">Add a number to the local Do Not Call practice list.</p>' +
+      body: '<p class="dialog-intro">Add a number to the internal Do Not Call list. It is removed from every hopper at once and never dialed again.</p>' +
         '<div class="form-grid">' +
-          ui.field({ label: "Phone Number", name: "phone", required: true, pattern: "[0-9]{7,15}", placeholder: "14155550113", span: true, hint: "Digits only. The number is stored in this browser." }) +
-          ui.field({ label: "List", name: "list", type: "select", value: "", options: [{ value: "", label: "All lists" }].concat(listOptions()) }) +
+          ui.field({ label: "Phone Number", name: "phone", required: true, pattern: "[0-9]{3,18}", placeholder: "4155550113", span: true, hint: "Digits only." }) +
+          ui.field({ label: "Scope", name: "campaign", type: "select", value: "", options: [{ value: "", label: "System-wide (all campaigns)" }].concat(campaignOptions()) }) +
           ui.field({ label: "Reason", name: "reason", type: "select", value: "Customer request", options: ["Customer request", "Federal DNC", "Complaint", "Internal"] }) +
           ui.field({ label: "Comments", name: "comments", placeholder: "Optional note", span: true }) +
         "</div>",
       submitLabel: "Add To DNC",
       onSubmit: function (form) {
         var data = new FormData(form);
-        var phone = String(data.get("phone") || "").trim();
-        if (!phone) {
-          ui.showToast("Enter a phone number.", "error");
-          return false;
-        }
-        if (VI.data.state.dnc.some(function (record) { return record.phone === phone; })) {
-          ui.showToast("That number is already on the DNC list.", "error");
-          return false;
-        }
-        VI.data.state.dnc.push({
-          phone: phone,
-          list: String(data.get("list") || ""),
-          reason: String(data.get("reason") || ""),
-          comments: String(data.get("comments") || ""),
-          added: nowStamp()
-        });
-        VI.data.save();
-        ui.showToast("Number " + phone + " added to DNC.");
-        VI.go("lists/show");
+        var body = { phone: String(data.get("phone") || "").trim(), campaign: String(data.get("campaign") || ""), reason: String(data.get("reason") || ""), comments: String(data.get("comments") || "") };
+        if (!body.phone) { ui.showToast("Enter a phone number.", "error"); return false; }
+        VI.api.post("/dnc", body).then(function () {
+          VI.data.counts.dnc += 1;
+          ui.showToast("Number " + body.phone + " added to DNC.");
+          VI.go("lists/dnc-list");
+        }).catch(function (error) { ui.showToast(error.message, "error"); });
       }
     });
   }
 
+  function renderDncPage() {
+    return ui.pageHead({
+      icon: "phone-off", title: "DNC Numbers", sub: "Internal Do Not Call list",
+      actions: '<button type="button" class="btn" data-action="open-dnc">' + ui.icon("plus") + " Add DNC Number</button>"
+    }) + ui.asyncBlock(VI.api.get("/dnc?limit=500"), function (res) {
+      return ui.table({
+        id: "dncTable", rows: res.rows, emptyMessage: "The DNC list is empty.",
+        columns: [
+          { label: "Phone", key: "phone" }, { label: "Scope", key: "campaign", render: function (r) { return ui.escape(r.campaign || "System"); } },
+          { label: "Reason", key: "reason" }, { label: "Comments", key: "comments" }, { label: "Added", key: "added", className: "nowrap" }, { label: "By", key: "addedBy" },
+          { label: "Remove", sort: false, render: function (r) { return '<button type="button" class="row-link" data-action="remove-dnc" data-phone="' + ui.escape(r.phone) + '" data-campaign="' + ui.escape(r.campaign || "") + '">REMOVE</button>'; } }
+        ],
+        footNote: "<span>" + res.total + " numbers on the DNC list</span>"
+      });
+    });
+  }
+
+  VI.actions["remove-dnc"] = function (button) {
+    var phone = button.getAttribute("data-phone");
+    var campaign = button.getAttribute("data-campaign");
+    VI.api.del("/dnc/" + encodeURIComponent(phone) + VI.api.query({ campaign: campaign })).then(function () {
+      VI.data.counts.dnc = Math.max(0, VI.data.counts.dnc - 1);
+      ui.showToast(phone + " removed from DNC.");
+      VI.refresh();
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
+  };
+  VI.actions["view-lead"] = function (button) { openLeadDetail(button.getAttribute("data-id")); };
+
   function openListLeadsDialog(list) {
-    var leads = VI.data.state.leads.filter(function (lead) { return lead.list === list.id; });
-    var table = ui.table({
-      id: "listLeadsDialogTable",
-      compact: true,
-      rows: leads,
-      emptyMessage: "This list has no leads in the practice database.",
-      columns: [
-        { label: "Lead ID", key: "id", sort: false },
-        { label: "Phone", key: "phone", sort: false },
-        { label: "Name", key: "first", sort: false, render: function (row) { return ui.escape([row.first, row.last].filter(Boolean).join(" ") || "&mdash;"); } },
-        { label: "Campaign", key: "campaign", sort: false },
-        { label: "Status", key: "status", sort: false, render: function (row) { return '<span class="badge badge-info">' + ui.escape(row.status) + "</span>"; } }
-      ]
-    });
-    ui.openDialog({
-      title: "List " + list.id + " Leads",
-      icon: "lists",
-      wide: true,
-      submitLabel: false,
-      cancelLabel: "Close",
-      body: '<div class="metric-grid">' + ui.metric("List", ui.escape(list.name)) + ui.metric("Lead Count", leads.length) + ui.metric("Campaign", ui.escape(list.campaign || "&mdash;")) + "</div>" + table
-    });
+    VI.api.get("/leads" + VI.api.query({ list: list.id, limit: 200 })).then(function (res) {
+      ui.openDialog({
+        title: "List " + list.id + " Leads",
+        icon: "lists",
+        wide: true,
+        submitLabel: false,
+        cancelLabel: "Close",
+        body: '<div class="metric-grid">' + ui.metric("List", ui.escape(list.name)) + ui.metric("Lead Count", res.total) + ui.metric("Campaign", ui.escape(list.campaign || "—")) + "</div>" +
+          leadTableHtml(res.rows, "listLeadsDialogTable", "This list has no leads.") +
+          (res.total > res.rows.length ? '<p class="section-note">Showing the newest ' + res.rows.length + " of " + res.total + ' leads. Use Search For A Lead to filter.</p>' : "")
+      });
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
   }
 
   function renderListsPage() {
@@ -216,9 +269,9 @@
         { label: "Active", key: "active", render: function (row) { return ui.activeBadge(row.active); } },
         { label: "Last Call Date", key: "lastCall", className: "nowrap", render: function (row) { return row.lastCall ? ui.escape(row.lastCall) : '<span class="cell-muted">&mdash;</span>'; } },
         { label: "Campaign", key: "campaign" },
-        { label: "Modify", sort: false, render: function (row) { return '<button type="button" class="row-link" data-action="edit-list" data-id="' + ui.escape(row.id) + '">MODIFY</button>'; } }
+        { label: "Modify", sort: false, render: function (row) { return '<button type="button" class="row-link" data-action="edit-list" data-id="' + ui.escape(row.id) + '">MODIFY</button> <button type="button" class="row-link" data-action="reset-list" data-id="' + ui.escape(row.id) + '">RESET</button>'; } }
       ],
-      footNote: "<span>" + lists.length + " lead lists &middot; " + lists.reduce(function (sum, list) { return sum + Number(list.leadsCount || 0); }, 0) + " total leads</span><span>Click LEADS COUNT to inspect a list.</span>"
+      footNote: "<span>" + lists.length + " lead lists &middot; " + lists.reduce(function (sum, list) { return sum + Number(list.leadsCount || 0); }, 0) + " total leads</span><span>Click LEADS COUNT to inspect a list. RESET sets non-final leads back to NEW.</span>"
     });
 
     return ui.pageHead({
@@ -234,6 +287,7 @@
         '<a href="#/lists/search-lead">Search For A Lead</a><span class="action-sep">|</span>' +
         '<a href="#/lists/add-lead">Add A New Lead</a><span class="action-sep">|</span>' +
         '<a href="#/lists/dnc">Add DNC Number</a><span class="action-sep">|</span>' +
+        '<a href="#/lists/dnc-list">DNC List</a><span class="action-sep">|</span>' +
         '<a href="#/lists/load">Load New Leads</a>' +
       "</div>" +
       '<div class="toolbar">' +
@@ -251,6 +305,13 @@
   VI.actions["view-list-leads"] = function (button) {
     var list = VI.data.state.lists.find(function (item) { return item.id === button.getAttribute("data-id"); });
     if (list) openListLeadsDialog(list);
+  };
+  VI.actions["reset-list"] = function (button) {
+    var id = button.getAttribute("data-id");
+    if (!window.confirm("Reset list " + id + "? All leads that are not in a final status go back to NEW.")) return;
+    VI.api.post("/lists/" + encodeURIComponent(id) + "/reset").then(function (res) {
+      ui.showToast("List " + id + " reset: " + (res.reset || 0) + " leads.");
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
   };
   VI.actions["open-add-list"] = function () { openListDialog(); };
   VI.actions["open-add-lead"] = openLeadDialog;
@@ -274,40 +335,37 @@
   }
 
   function renderLeadSearchPage() {
-    var leads = VI.data.state.leads;
     var lists = VI.data.state.lists;
-    var table = ui.table({
-      id: "leadsTable",
-      caption: "Lead search results",
-      rows: leads,
-      rowAttributes: leadRowAttributes,
-      emptyMessage: "No leads are available in the practice database.",
-      columns: [
-        { label: "Lead ID", key: "id", render: function (row) { return '<span class="strong">' + ui.escape(row.id) + "</span>"; } },
-        { label: "Phone", key: "phone", className: "nowrap" },
-        { label: "Name", key: "last", render: function (row) { return ui.escape([row.first, row.last].filter(Boolean).join(" ") || "\u2014"); } },
-        { label: "List", key: "list", sortType: "num" },
-        { label: "Campaign", key: "campaign" },
-        { label: "Status", key: "status", render: function (row) { return leadStatusBadge(row.status); } },
-        { label: "Last Call", key: "lastCall", className: "nowrap", render: function (row) { return row.lastCall ? ui.escape(row.lastCall) : '<span class="cell-muted">&mdash;</span>'; } }
-      ],
-      footNote: "<span>" + leads.length + " leads &middot; " + VI.data.state.dnc.length + " DNC numbers</span><span>Search updates as you type.</span>"
-    });
+    var q = VI.leadQuery || { search: "", list: "", status: "" };
+    window.setTimeout(function () {
+      var form = document.getElementById("leadSearchForm");
+      if (!form) return;
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var data = new FormData(form);
+        VI.leadQuery = { search: String(data.get("search") || ""), list: String(data.get("list") || ""), status: String(data.get("status") || "") };
+        VI.refresh();
+      });
+    }, 30);
     return ui.pageHead({
       icon: "search",
       title: "Search For A Lead",
-      sub: "Find a lead by phone, name, ID or list",
+      sub: "Find a lead by phone, name, lead ID, vendor code or email",
       actions: '<a class="btn btn-secondary" href="#/lists/show">' + ui.icon("arrow-left") + ' Back to Lists</a>' +
         '<a class="btn" href="#/lists/add-lead">' + ui.icon("plus") + " Add A Lead</a>"
     }) +
-      '<div class="toolbar">' +
-        '<div class="search-box">' + ui.icon("search") + '<input type="search" data-search-for="leadsTable" placeholder="Search phone, name or lead ID" aria-label="Search leads"></div>' +
-        '<label class="field-inline">List <select data-group-for="leadsTable" aria-label="Filter by list"><option value="">All lists</option>' +
-          lists.map(function (list) { return '<option value="' + ui.escape(list.id) + '">' + ui.escape(list.id + " - " + list.name) + "</option>"; }).join("") +
+      '<form class="toolbar" id="leadSearchForm">' +
+        '<div class="search-box">' + ui.icon("search") + '<input type="search" name="search" value="' + ui.escape(q.search) + '" placeholder="Phone, name, lead ID" aria-label="Search leads"></div>' +
+        '<label class="field-inline">List <select name="list" aria-label="Filter by list"><option value="">All lists</option>' +
+          lists.map(function (list) { return '<option value="' + ui.escape(list.id) + '"' + (q.list === list.id ? " selected" : "") + ">" + ui.escape(list.id + " - " + list.name) + "</option>"; }).join("") +
         "</select></label>" +
-        '<span class="spacer"></span><span class="result-count"><span data-count-for="leadsTable">' + leads.length + "</span> leads shown</span>" +
-      "</div>" +
-      table + '<p class="table-scroll-note">Swipe the table sideways to see all columns.</p>';
+        '<label class="field-inline">Status <input name="status" size="8" value="' + ui.escape(q.status) + '" placeholder="Any"></label>' +
+        '<button type="submit" class="btn">' + ui.icon("search") + " Search</button>" +
+      "</form>" +
+      ui.asyncBlock(VI.api.get("/leads" + VI.api.query({ search: q.search, list: q.list, status: q.status, limit: 200 })), function (res) {
+        return leadTableHtml(res.rows, "leadsTable", "No leads match this search.") +
+          '<p class="section-note">' + res.rows.length + " of " + res.total + " matching leads shown &middot; " + VI.data.counts.leads + " leads and " + VI.data.counts.dnc + " DNC numbers in the system. Click a lead ID for history and recordings.</p>";
+      });
   }
 
   function renderLoadLeadsPage() {
@@ -318,56 +376,55 @@
       sub: "Import a lead file into a list",
       actions: '<a class="btn btn-secondary" href="#/lists/show">' + ui.icon("arrow-left") + ' Back to Lists</a>'
     }) +
-      '<div class="note-box"><strong>Practice import:</strong> no file leaves your browser. Submitting this form simulates importing three leads into the selected list so you can practice the workflow.</div>' +
       '<form class="form-card" id="loadLeadsForm">' +
-        '<h2>Lead File Import</h2><p class="form-card-note">Select a destination list, choose a file, and run the import.</p>' +
+        '<h2>Lead File Import</h2><p class="form-card-note">CSV, tab or pipe delimited. A header row with names such as phone_number, first_name, last_name, email is mapped automatically; without a header the standard column order is used (vendor_lead_code, source_id, list_id, phone_code, phone_number, title, first_name, middle, last_name, address1, address2, address3, city, state, province, postal_code, country_code, gender, date_of_birth, alt_phone, email, security_phrase, comments).</p>' +
         '<div class="form-grid">' +
           ui.field({ label: "Destination List", name: "list", type: "select", value: lists[0] ? lists[0].id : "", options: listOptions(), required: true }) +
-          ui.field({ label: "File Delimiter", name: "delimiter", type: "select", value: "comma", options: [{ value: "comma", label: "Comma separated" }, { value: "tab", label: "Tab separated" }, { value: "pipe", label: "Pipe separated" }] }) +
+          ui.field({ label: "File Delimiter", name: "delimiter", type: "select", value: "auto", options: [{ value: "auto", label: "Detect automatically" }, { value: "comma", label: "Comma separated" }, { value: "tab", label: "Tab separated" }, { value: "pipe", label: "Pipe separated" }] }) +
           ui.field({ label: "Duplicate Handling", name: "duplicates", type: "select", value: "skip", options: [{ value: "skip", label: "Skip duplicates" }, { value: "update", label: "Update existing" }] }) +
+          ui.field({ label: "Duplicate Check Scope", name: "dupScope", type: "select", value: "list", options: [{ value: "list", label: "Same list" }, { value: "campaign", label: "Any list in the campaign" }, { value: "system", label: "Entire system" }, { value: "none", label: "No duplicate check" }] }) +
           ui.field({ label: "Lead Status", name: "status", type: "select", value: "NEW", options: ["NEW", "CALLBK", "NA"] }) +
+          ui.field({ label: "Phone Code", name: "phoneCode", value: "1", pattern: "[0-9]{0,10}", hint: "Used when the file has no phone_code column." }) +
+          ui.field({ label: "DNC Check", name: "dncCheck", type: "select", value: "Y", options: [{ value: "Y", label: "Skip numbers on the system DNC list" }, { value: "N", label: "Do not check" }] }) +
         "</div>" +
         '<label class="upload-zone" for="leadFile">' + ui.icon("upload") +
           "<strong>Choose a CSV or TXT lead file</strong>" +
-          "<span>The sample import accepts any file; only the filename is read locally.</span>" +
-          '<input type="file" id="leadFile" name="file" accept=".csv,.txt,.tsv">' +
+          '<span id="leadFileName">Up to ' + ui.escape(String((VI.data.limits && VI.data.limits.leadFileMb) || 50)) + " MB.</span>" +
+          '<input type="file" id="leadFile" name="file" accept=".csv,.txt,.tsv" required>' +
         "</label>" +
-        '<div class="form-actions"><button type="submit" class="btn">' + ui.icon("upload") + ' Import Leads</button>' +
+        '<div class="form-actions"><button type="submit" class="btn" id="leadImportBtn">' + ui.icon("upload") + ' Import Leads</button>' +
           '<a class="btn btn-secondary" href="#/lists/search-lead">View Lead Search</a></div>' +
-      "</form>" +
-      '<p class="section-note">Standard ViciDial lead files usually include phone number, first name, last name, and optional lead ID columns.</p>';
+        '<div id="leadImportResult"></div>' +
+      "</form>";
     window.setTimeout(function () {
       var form = document.getElementById("loadLeadsForm");
       if (!form) return;
+      var file = document.getElementById("leadFile");
+      file.addEventListener("change", function () {
+        document.getElementById("leadFileName").textContent = file.files[0] ? file.files[0].name : "";
+      });
       form.addEventListener("submit", function (event) {
         event.preventDefault();
         var data = new FormData(form);
-        var listId = String(data.get("list") || "");
-        var list = VI.data.state.lists.find(function (item) { return item.id === listId; });
-        if (!list) {
-          ui.showToast("Select a destination list.", "error");
-          return;
-        }
-        var status = String(data.get("status") || "NEW");
-        var count = 3;
-        for (var index = 0; index < count; index += 1) {
-          var leadId = nextLeadId();
-          VI.data.state.leads.push({
-            id: leadId,
-            phone: "1415555" + String(2000 + VI.data.state.leads.length + index),
-            first: "Imported",
-            last: "Lead " + (index + 1),
-            list: listId,
-            status: status,
-            lastCall: "",
-            campaign: list.campaign || ""
-          });
-        }
-        list.leadsCount = Number(list.leadsCount || 0) + count;
-        VI.data.save();
-        var fileName = data.get("file") && data.get("file").name ? " from " + data.get("file").name : "";
-        ui.showToast(count + " leads imported" + fileName + " into list " + list.id + ".");
-        VI.go("lists/search-lead");
+        if (!data.get("list")) { ui.showToast("Select a destination list.", "error"); return; }
+        if (!file.files[0]) { ui.showToast("Choose a lead file.", "error"); return; }
+        var button = document.getElementById("leadImportBtn");
+        button.disabled = true;
+        button.textContent = "Importing...";
+        VI.api.upload("/leads/import", data).then(function (r) {
+          document.getElementById("leadImportResult").innerHTML = '<div class="metric-grid">' +
+            ui.metric("Rows read", r.total) + ui.metric("Inserted", r.inserted) + ui.metric("Updated", r.updated) +
+            ui.metric("Duplicates skipped", r.duplicates) + ui.metric("DNC skipped", r.dnc) + ui.metric("Invalid", r.invalid) + "</div>" +
+            (r.errors && r.errors.length ? '<ul class="plain-list">' + r.errors.map(function (e) { return "<li>" + ui.escape(e) + "</li>"; }).join("") + "</ul>" : "");
+          VI.data.counts.leads += r.inserted;
+          ui.showToast(r.inserted + " leads imported into list " + data.get("list") + ".");
+          VI.data.reset();
+        }).catch(function (error) {
+          ui.showToast(error.message, "error");
+        }).then(function () {
+          button.disabled = false;
+          button.textContent = "Import Leads";
+        });
       });
     }, 30);
     return page;
@@ -388,6 +445,7 @@
       return renderListsPage();
     }
     if (sub === "load") return renderLoadLeadsPage();
+    if (sub === "dnc-list") return renderDncPage();
     if (sub === "search-lead" || sub === "leads") return renderLeadSearchPage();
     return renderListsPage();
   };

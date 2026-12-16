@@ -28,7 +28,11 @@
       return { label: item.label, route: "admin/" + item.key };
     });
     return [
-      { id: "reports", label: "Reports", icon: "reports", route: "reports", items: [] },
+      { id: "reports", label: "Reports", icon: "reports", route: "reports", items: [
+        { label: "Reports Home", route: "reports" },
+        { label: "Real-Time Report", route: "realtime" },
+        { label: "Admin Change Log", route: "admin-log" }
+      ] },
       { id: "users", label: "Users", icon: "users", route: "users/show", items: [
         { label: "Show Users", route: "users/show" },
         { label: "Add A New User", route: "users/new" },
@@ -110,6 +114,7 @@
   function buildSidebar() {
     var parts = pathParts();
     var section = parts[0] || "reports";
+    if (section === "realtime" || section === "admin-log") section = "reports";
     var navPath = normalizeNavPath(parts);
     sideNav.innerHTML = navGroups().map(function (group) {
       var open = group.id === section;
@@ -153,7 +158,7 @@
     }
     view.innerHTML = html || "";
     var heading = view.querySelector("h1");
-    document.title = (heading ? heading.textContent : "VICIdial Administration") + " | VICIdial Practice";
+    document.title = (heading ? heading.textContent : "Administration") + " | Wave Dialer";
     if (pathChanged) {
       window.scrollTo(0, 0);
       window.setTimeout(function () { if (main) main.focus({ preventScroll: true }); }, 0);
@@ -272,60 +277,99 @@
 
   var loginForm = document.getElementById("loginForm");
   var loginScreen = document.getElementById("loginScreen");
+  var loginError = document.getElementById("loginError");
+  var liveSource = null;
+
+  function showLogin(message) {
+    if (liveSource) { liveSource.close(); liveSource = null; }
+    if (loginScreen) loginScreen.hidden = false;
+    if (loginError) { loginError.textContent = message || ""; loginError.hidden = !message; }
+    window.setTimeout(function () {
+      var user = loginScreen && loginScreen.querySelector('input[name="username"]');
+      if (user) user.focus();
+    }, 50);
+  }
+  VI.onUnauthorized = function () { showLogin("Your session has ended. Please sign in again."); };
+
+  function updateUserLabel() {
+    var label = document.querySelector(".topnav-user");
+    if (label && VI.data.me) label.textContent = "(" + VI.data.me.user + ")";
+  }
+
+  function startLive() {
+    if (liveSource || !window.EventSource) return;
+    liveSource = VI.events("/events", {
+      chat: function (msg) { if (VI.onChat) VI.onChat(msg); },
+      live: function (msg) { if (VI.onLive) VI.onLive(msg); },
+      collection: function () { /* other admins changed data; picked up on next save or reload */ }
+    });
+  }
+
+  function boot() {
+    return VI.data.load().then(function () {
+      if (loginScreen) loginScreen.hidden = true;
+      updateUserLabel();
+      buildSidebar();
+      route();
+      startLive();
+    });
+  }
+
   if (loginForm) {
     loginForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      if (loginScreen) loginScreen.hidden = true;
-      ui.showToast("Signed in as wave2admin. Practice data is ready.");
-      if (menuToggle) menuToggle.focus();
+      var data = new FormData(loginForm);
+      var button = loginForm.querySelector('button[type="submit"]');
+      if (button) button.disabled = true;
+      VI.api.post("/auth/login", { username: String(data.get("username") || ""), password: String(data.get("password") || "") }, { allow401: true })
+        .then(function (res) {
+          loginForm.reset();
+          if (res.user.level < 7) { window.location.href = "/agent/"; return null; }
+          return boot().then(function () { ui.showToast("Signed in as " + res.user.user + "."); if (menuToggle) menuToggle.focus(); });
+        })
+        .catch(function (error) { showLogin(error.message); })
+        .then(function () { if (button) button.disabled = false; });
     });
   }
 
   function openChatDialog() {
     ui.openDialog({
-      title: "VICIdial Chat",
+      title: "Admin Chat",
       icon: "chat",
       narrow: true,
       submitLabel: false,
       cancelLabel: "Close",
-      body: '<div class="chat-log" id="chatLog" aria-live="polite">' +
-          '<div class="chat-message system">Connected to the practice admin chat room.</div>' +
-          '<div class="chat-message"><span class="chat-sender">wave1admin</span>Welcome to the admin room. Looking through the campaign screens?</div>' +
-          '<div class="chat-message self"><span class="chat-sender">You</span>Yes, just practicing the ViciDial admin layout.</div>' +
-          '<div class="chat-message"><span class="chat-sender">wave1admin</span>Copy that. Navigation, filters and forms are all interactive in this demo.</div>' +
-        "</div>" +
-        '<div class="chat-form"><input type="text" id="chatInput" placeholder="Type a message and press Enter" aria-label="Chat message"><button type="button" class="btn" id="chatSend">Send</button></div>' +
-        '<p class="section-note mt-12">Local practice chat. Replies are simulated and nothing is sent to a server.</p>',
+      body: '<div class="chat-log" id="chatLog" aria-live="polite"><div class="chat-message system">Loading messages...</div></div>' +
+        '<div class="chat-form"><input type="text" id="chatInput" maxlength="1000" placeholder="Type a message and press Enter" aria-label="Chat message"><button type="button" class="btn" id="chatSend">Send</button></div>' +
+        '<p class="section-note mt-12">Messages go to every manager signed in to Wave Dialer.</p>',
       onMount: function (dialog) {
         var log = dialog.querySelector("#chatLog");
         var input = dialog.querySelector("#chatInput");
         var sendButton = dialog.querySelector("#chatSend");
-        var addMessage = function (text, type, sender) {
+        var me = VI.data.me ? VI.data.me.user : "";
+        var addMessage = function (text, sender) {
           var bubble = document.createElement("div");
-          bubble.className = "chat-message" + (type ? " " + type : "");
-          bubble.innerHTML = type === "system"
-            ? ui.escape(text)
-            : '<span class="chat-sender">' + ui.escape(sender || "wave1admin") + "</span>" + ui.escape(text);
+          bubble.className = "chat-message" + (sender === me ? " self" : "");
+          bubble.innerHTML = '<span class="chat-sender">' + ui.escape(sender) + "</span>" + ui.escape(text);
           log.appendChild(bubble);
           log.scrollTop = log.scrollHeight;
         };
+        VI.api.get("/chat").then(function (res) {
+          log.innerHTML = res.rows.length ? "" : '<div class="chat-message system">No messages yet.</div>';
+          res.rows.forEach(function (row) { addMessage(row.message, row.user); });
+        }).catch(function (error) { log.innerHTML = '<div class="chat-message system">' + ui.escape(error.message) + "</div>"; });
+        VI.onChat = function (msg) { if (dialog.open) addMessage(msg.message, msg.user); };
         var send = function () {
           var message = input.value.trim();
           if (!message) return;
-          addMessage(message, "self", "You");
-          input.value = "";
-          input.focus();
-          window.setTimeout(function () {
-            if (!dialog.open) return;
-            addMessage("Copy that. This is a practice reply from wave1admin.", "", "wave1admin");
-          }, 720);
+          sendButton.disabled = true;
+          VI.api.post("/chat", { message: message }).then(function () { input.value = ""; input.focus(); })
+            .catch(function (error) { ui.showToast(error.message, "error"); })
+            .then(function () { sendButton.disabled = false; });
         };
         sendButton.addEventListener("click", send);
         input.addEventListener("keydown", function (event) {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            send();
-          }
+          if (event.key === "Enter") { event.preventDefault(); send(); }
         });
         window.setTimeout(function () { input.focus(); }, 40);
       }
@@ -334,20 +378,19 @@
 
   function openGuideDialog() {
     ui.openDialog({
-      title: "Practice Guide",
+      title: "Wave Dialer Guide",
       icon: "help",
       wide: true,
       submitLabel: false,
       cancelLabel: "Close",
       body:
-        '<p class="dialog-intro">This interface recreates the ViciDial administration screens in a responsive browser app. Nothing connects to a live dialer.</p>' +
+        '<p class="dialog-intro">Wave Dialer administration. Every change here is saved to the dialer database and used by the live dialer.</p>' +
         '<ul class="guide-list">' +
-          "<li><strong>Navigate:</strong> use the dark sidebar to open Reports, Users, Campaigns, Lists, Scripts, Filters, Inbound, User Groups, Remote Agents and Admin screens.</li>" +
-          "<li><strong>Practice actions:</strong> open add forms, modify rows, search and sort tables, and download sample report CSVs.</li>" +
-          "<li><strong>Mobile layout:</strong> use the <span class=\"guide-kbd\">Menu</span> button beside the logo to open the sidebar. Tables scroll sideways.</li>" +
-          "<li><strong>Timeclock:</strong> the top Timeclock link lets you clock agents in and out and keeps the punches in this browser.</li>" +
-          "<li><strong>Saved data:</strong> added users, lists, leads, campaigns, scripts and configuration records are stored locally so they survive a refresh.</li>" +
-          "<li><strong>Start over:</strong> choose <em>Reset practice data</em> at the bottom of the sidebar to restore the original sample records.</li>" +
+          "<li><strong>Set up calling:</strong> add a carrier and phones under Admin, create a campaign, then a list, and load leads into it.</li>" +
+          "<li><strong>Agents:</strong> users with level 1 to 6 sign in at <a href=\"/agent/\">/agent/</a>, pick a campaign and their phone, and take calls.</li>" +
+          "<li><strong>Inbound:</strong> point DIDs at in-groups or call menus; agents choose which in-groups they take when they log in.</li>" +
+          "<li><strong>Real time:</strong> Reports, then Real-Time Main Report, shows agents and calls as they happen.</li>" +
+          "<li><strong>User levels:</strong> 7 can view reports, 8 can change configuration, 9 can change carriers, servers and system settings.</li>" +
         "</ul>" +
         '<div class="note-box mt-12"><strong>Keyboard tip:</strong> press <span class="guide-kbd">Esc</span> to close a dialog or the mobile sidebar. Sort table columns by clicking or pressing Enter on a heading.</div>'
     });
@@ -357,85 +400,72 @@
     var server = VI.data.state.servers.find(function (item) { return item.id === button.getAttribute("data-server"); });
     var direction = button.getAttribute("data-direction") || "OUTBOUND";
     if (!server) return;
-    var rows = direction === "OUTBOUND" ? [
-      { route: "SIP/WAVE_UK", rate: "31 calls/min", state: "Registered", loss: "0.1%" },
-      { route: "SIP/WAVE_US", rate: "17 calls/min", state: "Registered", loss: "0.3%" },
-      { route: server.id + " dialer", rate: "\u2014", state: "Connected", loss: "0.0%" }
-    ] : [
-      { route: "FE_IN", rate: "14 calls/min", state: "In service", loss: "0.2%" },
-      { route: "MVA_IN", rate: "9 calls/min", state: "In service", loss: "0.1%" },
-      { route: "DID 442081234567", rate: "6 calls/min", state: "In service", loss: "0.0%" }
-    ];
-    var table = ui.table({
-      id: "serverLinkTable",
-      compact: true,
-      rows: rows,
-      columns: [
-        { label: "Channel / Route", key: "route", sort: false },
-        { label: "Traffic", key: "rate", sort: false },
-        { label: "State", key: "state", sort: false },
-        { label: "Packet Loss", key: "loss", sort: false }
-      ]
-    });
-    ui.openDialog({
-      title: "Server Link - " + server.id + " " + direction,
-      icon: "server",
-      wide: true,
-      submitLabel: false,
-      cancelLabel: "Close",
-      body: '<div class="metric-grid">' +
-          ui.metric("Server", ui.escape(server.id)) +
-          ui.metric("Direction", direction) +
-          ui.metric("Active Channels", server.chan) +
-          ui.metric("Load", server.load + "%") +
-        "</div>" +
-        '<div class="table-wrap">' + table.replace(/^<div class="table-wrap">|<\/table><\/div>$/g, "").replace(/^<div class="table-wrap">/, "") + "</div>" +
-        '<p class="section-note mt-12">Sample link statistics for the ' + ui.escape(direction) + " path. Latency and packet loss are generated for practice.</p>"
-    });
+    VI.api.get("/realtime").then(function (live) {
+      var rows = live.calls.filter(function (call) { return direction === "OUTBOUND" ? call.direction === "OUT" : call.direction === "IN"; }).map(function (call) {
+        return { route: call.direction === "OUT" ? call.campaign : (call.ingroup || call.did), phone: call.phone, state: call.status, agent: call.user || "\u2014", time: ui.formatDuration(call.seconds * 1000) };
+      });
+      var table = ui.table({
+        id: "serverLinkTable",
+        compact: true,
+        rows: rows,
+        emptyMessage: "No " + direction.toLowerCase() + " calls right now.",
+        columns: [
+          { label: direction === "OUTBOUND" ? "Campaign" : "In-Group / DID", key: "route", sort: false },
+          { label: "Phone", key: "phone", sort: false },
+          { label: "State", key: "state", sort: false },
+          { label: "Agent", key: "agent", sort: false },
+          { label: "Time", key: "time", sort: false }
+        ]
+      });
+      ui.openDialog({
+        title: "Server Link - " + server.id + " " + direction,
+        icon: "server",
+        wide: true,
+        submitLabel: false,
+        cancelLabel: "Close",
+        body: '<div class="metric-grid">' +
+            ui.metric("Server", ui.escape(server.id)) +
+            ui.metric("Direction", direction) +
+            ui.metric("Active Channels", server.chan) +
+            ui.metric("Telephony", server.outbound === "LINK" ? "Connected" : "Down") +
+          "</div>" + table
+      });
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
   }
 
   function handleLogout() {
     ui.confirmDialog({
       title: "Log Out",
-      message: "Log out of the VICIdial practice session?",
-      detail: "Your practice records are stored in this browser and will still be here when you log back in.",
+      message: "Log out of Wave Dialer administration?",
+      detail: "Your changes are already saved on the server.",
       confirmLabel: "Log Out",
       danger: true,
       icon: "logout",
       onConfirm: function () {
-        if (loginScreen) {
-          loginScreen.hidden = false;
-          window.setTimeout(function () {
-            var user = loginScreen.querySelector('input[name="username"]');
-            if (user) user.focus();
-          }, 50);
-        }
-        ui.showToast("You have been logged out.", "info");
+        VI.api.post("/auth/logout").catch(function () { /* already signed out */ }).then(function () {
+          showLogin();
+          ui.showToast("You have been logged out.", "info");
+        });
       }
     });
   }
 
   function handleReset() {
-    ui.confirmDialog({
-      title: "Reset Practice Data",
-      message: "Restore the original demo data and remove everything you added?",
-      detail: "This clears added users, lists, leads, campaigns, scripts, configuration changes and timeclock punches from this browser.",
-      confirmLabel: "Reset Data",
-      danger: true,
-      icon: "refresh",
-      onConfirm: function () {
-        VI.data.reset();
-        window.setTimeout(function () {
-          window.location.hash = "#/reports";
-          window.location.reload();
-        }, 250);
-      }
-    });
+    VI.data.reset().then(function () { ui.showToast("Data reloaded from the server.", "info"); })
+      .catch(function (error) { ui.showToast(error.message, "error"); });
+  }
+
+  function refreshServers() {
+    VI.api.get("/servers").then(function (res) {
+      VI.data.state.servers = res.rows;
+      route();
+      ui.showToast("Server statistics refreshed.", "info");
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
   }
 
   VI.actions["open-report"] = function (button) { ui.openReport(button.getAttribute("data-report")); };
   VI.actions["server-link"] = function (button) { openServerLinkDialog(button); };
-  VI.actions["refresh-servers"] = function () { ui.showToast("Server statistics refreshed (sample data).", "info"); };
+  VI.actions["refresh-servers"] = refreshServers;
   VI.actions["open-chat"] = openChatDialog;
   VI.actions["open-guide"] = openGuideDialog;
   VI.actions["logout"] = handleLogout;
@@ -453,9 +483,11 @@
       window.location.hash = "#/reports";
     }
   }
-  buildSidebar();
   updateTopNav(pathParts());
   tickClocks();
   window.setInterval(tickClocks, 1000);
-  route();
+  VI.api.get("/auth/me", { allow401: true }).then(function (res) {
+    if (res.user.level < 7) { window.location.href = "/agent/"; return null; }
+    return boot();
+  }).catch(function () { showLogin(); });
 })();

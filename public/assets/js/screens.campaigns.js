@@ -14,40 +14,64 @@
     return groups.map(function (group) { return { value: group, label: group }; });
   }
 
+  function campaignSpec(editing) {
+    var st = VI.data.state;
+    var NEXT = ["longest_wait_time", "random", "fewest_calls", "oldest_call_finish", "oldest_call_start"];
+    return [
+      { name: "id", label: "Campaign ID", required: !editing, disabled: editing, pattern: "[A-Za-z0-9_-]{1,20}", placeholder: "e.g. 1011", hint: editing ? "The campaign ID cannot be changed." : "Letters, numbers, dash or underscore." },
+      { name: "name", label: "Campaign Name", required: true, placeholder: "Campaign name" },
+      { name: "active", label: "Active", type: "select", value: "Y", options: ui.YES_NO },
+      { name: "group", label: "Admin Group", type: "select", value: "---ALL---", options: function () { return campaignGroupOptions(); } },
+      { section: "Dialing" },
+      { name: "dialMethod", label: "Dial Method", type: "select", value: "RATIO", options: dialMethods },
+      { name: "level", label: "Dial Level", type: "number", value: "1", min: 0, max: 20, hint: "Lines per available agent (RATIO), or the starting level for ADAPT methods." },
+      { name: "maxLevel", label: "Adaptive Max Level", type: "number", value: "3", min: 0, max: 20 },
+      { name: "dropPct", label: "Adaptive Max Drop %", type: "number", value: "3", min: 0, max: 100 },
+      { name: "availableOnly", label: "Available Only Tally", type: "select", value: "N", options: ui.YES_NO, hint: "Count only READY agents (not INCALL) when pacing." },
+      { name: "leadOrder", label: "Lead Order", type: "select", value: "RANDOM", options: leadOrders },
+      { name: "dialStatus", label: "Dial Statuses", value: "NEW", placeholder: "NEW NA B", hint: "Space separated statuses the dialer may call." },
+      { name: "hopperLevel", label: "Hopper Level", type: "number", value: "50", min: 1, max: 5000 },
+      { name: "maxAttempts", label: "Max Call Attempts", type: "number", value: "0", min: 0, max: 1000, hint: "0 = unlimited." },
+      { name: "callTime", label: "Call Time", type: "select", value: "9am-9pm", options: function () { return ui.optionsFrom(st.admin.callTimes); } },
+      { name: "filter", label: "Lead Filter", type: "select", value: "", options: function () { return ui.optionsFrom(st.filters, "None"); } },
+      { name: "useDnc", label: "Use Internal DNC", type: "select", value: "Y", options: ui.YES_NO },
+      { name: "dialTimeout", label: "Dial Timeout (sec)", type: "number", value: "26", min: 5, max: 120 },
+      { name: "dropSeconds", label: "Drop Call Seconds", type: "number", value: "5", min: 0, max: 120, hint: "Answered calls with no free agent are dropped after this long." },
+      { name: "amd", label: "Answering Machine Detection", type: "select", value: "N", options: ui.YES_NO },
+      { section: "Carrier and Caller ID" },
+      { name: "carrier", label: "Carrier", type: "select", value: "", options: function () { return ui.optionsFrom(st.admin.carriers, "Default carrier"); } },
+      { name: "dp", label: "Dial Prefix", value: "", pattern: "[0-9*#+]{0,20}", placeholder: "9", hint: "Digits added before the number." },
+      { name: "callerId", label: "Campaign Caller ID", value: "", pattern: "[0-9]{0,20}", placeholder: "4155550100" },
+      { name: "cidGroup", label: "CID Group", type: "select", value: "", options: function () { return ui.optionsFrom(st.admin.cidGroups, "None"); }, hint: "Rotates caller IDs from the group. AC-CID entries match by area code first." },
+      { section: "Agents" },
+      { name: "script", label: "Script", type: "select", value: "", options: function () { return ui.optionsFrom(st.scripts, "None"); } },
+      { name: "nextAgent", label: "Next Agent Call", type: "select", value: "longest_wait_time", options: NEXT },
+      { name: "wrapup", label: "Wrapup Seconds", type: "number", value: "0", min: 0, max: 600 },
+      { name: "pauseAfterDispo", label: "Pause After Each Call", type: "select", value: "N", options: ui.YES_NO },
+      { name: "recording", label: "Recording", type: "select", value: "NEVER", options: ["NEVER", "ONDEMAND", "ALLCALLS"] },
+      { name: "manualList", label: "Manual Dial List", type: "select", value: "", options: function () { return ui.optionsFrom(st.lists, "First active list"); } },
+      { name: "closers", label: "Allowed In-Groups (blended)", value: "", span: true, placeholder: "SALESLINE SUPPORT", hint: "Space separated in-group IDs agents may take inbound calls from: " + (st.inboundGroups || []).map(function (g) { return g.id; }).join(" ") },
+      { name: "xferGroups", label: "Transfer In-Groups", value: "", span: true, placeholder: "CLOSERS", hint: "Space separated in-group IDs agents may transfer to." }
+    ];
+  }
+
   function openCampaignDialog(campaign) {
     var editing = Boolean(campaign);
+    var spec = campaignSpec(editing);
     var body = '<p class="dialog-intro">' + (editing
-      ? "Edit campaign settings. Changes apply only to this practice browser."
+      ? "Edit campaign settings. Changes reach the dialer within a few seconds." + (campaign.currentLevel ? " Current dial level: " + ui.escape(campaign.currentLevel) + "." : "")
       : "Configure a new outbound campaign.") + "</p>" +
-      '<div class="form-grid">' +
-        ui.field({ label: "Campaign ID", name: "id", value: editing ? campaign.id : "", required: !editing, disabled: editing, pattern: "[A-Za-z0-9_-]{1,20}", placeholder: "e.g. 1011", hint: editing ? "The campaign ID cannot be changed." : "Letters, numbers, dash or underscore." }) +
-        ui.field({ label: "Campaign Name", name: "name", value: editing ? campaign.name : "", required: true, placeholder: "Campaign name" }) +
-        ui.field({ label: "Active", name: "active", type: "select", value: editing ? campaign.active : "Y", options: [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }] }) +
-        ui.field({ label: "Admin Group", name: "group", type: "select", value: editing ? campaign.group : "---ALL---", options: campaignGroupOptions(editing ? campaign.group : "---ALL---") }) +
-        ui.field({ label: "Dial Method", name: "dialMethod", type: "select", value: editing ? campaign.dialMethod : "RATIO", options: dialMethods }) +
-        ui.field({ label: "Dial Level", name: "level", type: "number", value: editing ? campaign.level : "1", min: 1, max: 20, required: true }) +
-        ui.field({ label: "Lead Order", name: "leadOrder", type: "select", value: editing ? campaign.leadOrder : "RANDOM", options: leadOrders }) +
-        ui.field({ label: "Dial Statuses", name: "dialStatus", value: editing ? campaign.dialStatus : "NEW-", placeholder: "NEW-", hint: "Statuses the dialer may call." }) +
-        ui.field({ label: "Dial Plan / Prefix", name: "dp", value: editing ? campaign.dp : "1001-1002-5749", span: true }) +
-      "</div>";
+      '<div class="form-grid">' + ui.specFields(spec, campaign) + "</div>";
     ui.openDialog({
       title: editing ? "Modify Campaign " + campaign.id : "Add A New Campaign",
       icon: editing ? "edit" : "campaigns",
+      wide: true,
       body: body,
       submitLabel: editing ? "Save Campaign" : "Add Campaign",
       onSubmit: function (form) {
-        var data = new FormData(form);
-        var record = {
-          id: editing ? campaign.id : String(data.get("id") || "").trim(),
-          name: String(data.get("name") || "").trim(),
-          active: String(data.get("active") || "Y"),
-          group: String(data.get("group") || "---ALL---"),
-          dialMethod: String(data.get("dialMethod") || "RATIO"),
-          level: String(data.get("level") || "1"),
-          leadOrder: String(data.get("leadOrder") || "RANDOM"),
-          dialStatus: String(data.get("dialStatus") || "NEW-").trim(),
-          dp: String(data.get("dp") || "").trim()
-        };
+        var values = ui.readSpec(spec, form);
+        var record = Object.assign({}, campaign || {}, values);
+        if (editing) record.id = campaign.id;
         if (!record.id || !record.name) {
           ui.showToast("Campaign ID and name are required.", "error");
           return false;
@@ -101,17 +125,9 @@
           ui.showToast("That campaign ID already exists.", "error");
           return false;
         }
-        VI.data.state.campaigns.push({
-          id: newId,
-          name: newName,
-          active: "N",
-          group: source.group,
-          dialMethod: source.dialMethod,
-          level: source.level,
-          leadOrder: source.leadOrder,
-          dialStatus: source.dialStatus,
-          dp: source.dp
-        });
+        var copy = Object.assign({}, source, { id: newId, name: newName, active: "N" });
+        delete copy.currentLevel;
+        VI.data.state.campaigns.push(copy);
         VI.data.save();
         ui.showToast("Campaign copied to " + newId + " (inactive).");
         VI.go("campaigns/show");
@@ -201,7 +217,10 @@
         { key: "selectable", label: "Selectable", inputType: "select" },
         { key: "hotkey", label: "Hotkey" },
         { key: "humanAnswer", label: "Human Answer", inputType: "select" },
-        { key: "callback", label: "Callback", inputType: "select" }
+        { key: "callback", label: "Callback", inputType: "select" },
+        { key: "sale", label: "Sale", inputType: "select" },
+        { key: "dnc", label: "DNC", inputType: "select" },
+        { key: "campaign", label: "Campaign", campaign: true }
       ]
     },
     hotkeys: {
@@ -213,7 +232,8 @@
       columns: [
         { key: "id", label: "Hotkey" },
         { key: "name", label: "Function" },
-        { key: "status", label: "Status" }
+        { key: "status", label: "Status" },
+        { key: "campaign", label: "Campaign", campaign: true }
       ]
     },
     leadRecycle: {
@@ -221,11 +241,14 @@
       slug: "lead-recycle",
       title: "Lead Recycle",
       icon: "refresh",
-      description: "Retry rules for leads that do not reach a final disposition.",
+      description: "Retry rules: leads in a status are called again after the delay, up to the maximum attempts.",
       columns: [
         { key: "id", label: "Recycle ID" },
         { key: "name", label: "Name" },
+        { key: "status", label: "Status" },
+        { key: "campaign", label: "Campaign", campaign: true },
         { key: "delay", label: "Delay (minutes)", inputType: "number" },
+        { key: "maximum", label: "Max Attempts", inputType: "number" },
         { key: "active", label: "Active", inputType: "select" }
       ]
     },
@@ -249,7 +272,7 @@
       description: "Combine multiple lead lists inside a campaign with a mix ratio.",
       columns: [
         { key: "id", label: "Mix ID" },
-        { key: "campaign", label: "Campaign" },
+        { key: "campaign", label: "Campaign", campaign: true, noAll: true },
         { key: "list", label: "List" },
         { key: "ratio", label: "Ratio", inputType: "number" }
       ]
@@ -263,7 +286,8 @@
       columns: [
         { key: "id", label: "Code" },
         { key: "name", label: "Description" },
-        { key: "billable", label: "Billable", inputType: "select" }
+        { key: "billable", label: "Billable", inputType: "select" },
+        { key: "campaign", label: "Campaign", campaign: true }
       ]
     },
     presets: {
@@ -284,11 +308,13 @@
       slug: "ac-cid",
       title: "AC-CID",
       icon: "phone",
-      description: "Caller ID numbers used by auto-call campaigns.",
+      description: "Area-code caller IDs: calls to a lead in that area code go out with the matching caller ID.",
       columns: [
         { key: "id", label: "AC-CID ID" },
         { key: "campaign", label: "Campaign" },
-        { key: "name", label: "Caller ID Name" },
+        { key: "name", label: "Description" },
+        { key: "areacode", label: "Area Code" },
+        { key: "cid", label: "Caller ID Number" },
         { key: "active", label: "Active", inputType: "select" }
       ]
     }
@@ -300,6 +326,10 @@
       var options = column.inputType === "select"
         ? (column.key === "active" ? ["Y", "N"] : ["Y", "N"])
         : null;
+      if (column.campaign) {
+        var camps = (column.noAll ? [] : [{ value: "---ALL---", label: "All campaigns" }]).concat(VI.data.state.campaigns.map(function (c) { return { value: c.id, label: c.id + " - " + c.name }; }));
+        return ui.field({ label: column.label, name: column.key, type: "select", value: editing ? record[column.key] : camps[0] && camps[0].value, options: camps });
+      }
       return ui.field({
         label: column.label,
         name: column.key,
@@ -333,7 +363,7 @@
         }
         if (editing) {
           var index = rows.findIndex(function (row) { return row.id === record.id; });
-          if (index !== -1) rows[index] = values;
+          if (index !== -1) rows[index] = Object.assign({}, record, values);
           ui.showToast(config.title + " record updated.");
         } else {
           rows.push(values);

@@ -127,6 +127,42 @@
       escape(options.label) + requiredMark + control + hint + "</label>";
   }
 
+
+  // ---- field specs shared by the configuration dialogs ----
+  // spec: [{ name, label, type, options, hint, value(default), pattern, span, section }]
+  function specFields(spec, record) {
+    var html = "";
+    spec.forEach(function (item) {
+      if (item.section) { html += '<h3 class="form-section span-2">' + escape(item.section) + "</h3>"; return; }
+      var value = record && record[item.name] !== undefined && record[item.name] !== null ? record[item.name] : (item.value !== undefined ? item.value : "");
+      var opts = typeof item.options === "function" ? item.options() : item.options;
+      if (item.type === "select" && opts) {
+        var known = opts.some(function (o) { return String(typeof o === "string" ? o : o.value) === String(value); });
+        if (!known && value !== "") opts = opts.concat([{ value: value, label: value + " (current)" }]);
+      }
+      html += field(Object.assign({}, item, { value: value, options: opts }));
+    });
+    return html;
+  }
+
+  function readSpec(spec, form) {
+    var data = new FormData(form);
+    var out = {};
+    spec.forEach(function (item) {
+      if (item.section || item.disabled) return;
+      out[item.name] = String(data.get(item.name) === null ? "" : data.get(item.name)).trim();
+    });
+    return out;
+  }
+
+  // Options from a state collection, with an optional blank first entry.
+  function optionsFrom(rows, blank, labelKey) {
+    var list = (rows || []).map(function (row) { return { value: row.id, label: row.id + (row[labelKey || "name"] ? " - " + row[labelKey || "name"] : "") }; });
+    return blank ? [{ value: "", label: blank }].concat(list) : list;
+  }
+
+  var YES_NO = [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }];
+
   function metric(label, value, hint) {
     return '<div class="metric"><span class="metric-label">' + escape(label) + "</span>" +
       '<span class="metric-value">' + value + (hint ? " <small>" + escape(hint) + "</small>" : "") + "</span></div>";
@@ -353,73 +389,42 @@
     var url = URL.createObjectURL(blob);
     var link = document.createElement("a");
     link.href = url;
-    link.download = (fileName || "vicidial-report").replace(/[^a-z0-9._-]/gi, "_") + ".csv";
+    link.download = (fileName || "wave-report").replace(/[^a-z0-9._-]/gi, "_") + ".csv";
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 800);
   }
 
-  function openReport(name) {
-    var hash = 0;
-    for (var i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-    var lower = name.toLowerCase();
-    var labels;
-    if (lower.indexOf("server") !== -1 || lower.indexOf("maximum system") !== -1) {
-      labels = ["wave1", "wavedb", "Cluster Total"];
-    } else if (lower.indexOf("timeclock") !== -1 || lower.indexOf("time sheet") !== -1) {
-      labels = ["1001", "1002", "2014", "Agent total"];
-    } else if (lower.indexOf("inbound") !== -1 || lower.indexOf("did") !== -1 || lower.indexOf("queue") !== -1 || lower.indexOf("ivr") !== -1) {
-      labels = ["FE_IN", "MVA_IN", "AFTERHOURS", "Main Menu", "Queue total"];
-    } else if (lower.indexOf("agent") !== -1 || lower.indexOf("user") !== -1 || lower.indexOf("team") !== -1) {
-      labels = ["Agent 1001", "Agent 1002", "Agent 2014", "Agent 2015", "Team total"];
-    } else {
-      labels = ["wave MVA campaign", "FE Verifiers", "fe closers", "Mva_Vetting", "All campaigns"];
-    }
-    var rows = labels.map(function (label, index) {
-      var seed = (hash + index * 977) % 997;
-      var calls = 45 + (seed % 420);
-      var answered = Math.max(10, Math.round(calls * (0.58 + ((seed % 30) / 100))));
-      var dropped = Math.max(0, calls - answered - (3 + (seed % 14)));
-      var wait = 4 + (seed % 44);
-      var talk = 62 + (seed % 260);
-      return {
-        name: label,
-        calls: calls,
-        answered: answered,
-        dropped: dropped,
-        wait: wait,
-        talk: Math.floor(talk / 60) + ":" + String(talk % 60).padStart(2, "0"),
-        conversion: Math.round((answered / calls) * 100) + "%"
-      };
-    });
-    var totals = rows.reduce(function (acc, row) {
-      acc.calls += row.calls; acc.answered += row.answered; acc.dropped += row.dropped;
-      return acc;
-    }, { calls: 0, answered: 0, dropped: 0 });
-    var answerRate = Math.round((totals.answered / totals.calls) * 100);
-    var dropRate = Math.round((totals.dropped / totals.calls) * 100);
-    var chartBars = rows.map(function (row, index) {
-      var height = 22 + ((hash + index * 53) % 70);
-      return '<span style="height:' + height + '%" title="' + escape(row.name + ": " + row.calls + " calls") + '"></span>';
-    }).join("");
-    var tableHtml = table({
-      id: "reportPreviewTable",
-      compact: false,
-      columns: [
-        { label: "Name", key: "name" },
-        { label: "Calls", key: "calls", className: "num", sortType: "num" },
-        { label: "Answered", key: "answered", className: "num", sortType: "num" },
-        { label: "Dropped", key: "dropped", className: "num", sortType: "num" },
-        { label: "Avg Wait", key: "wait", className: "num", sortType: "num", render: function (row) { return escape(row.wait) + "s"; } },
-        { label: "Avg Talk", key: "talk", className: "num" },
-        { label: "Answer %", key: "conversion", className: "num" }
-      ],
-      rows: rows,
-      caption: name + " sample report data"
-    });
-    var start = new Date();
-    start.setDate(start.getDate() - 7);
+  function isoDay(date) {
+    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+  }
+
+  // Render a server report ({columns, rows, metrics, chart}) as HTML.
+  function reportHtml(data, tableId) {
+    var max = data.chart && data.chart.values.length ? Math.max.apply(null, data.chart.values.concat([1])) : 1;
+    var chart = data.chart && data.chart.values.length ? '<div class="report-chart" aria-hidden="true">' + data.chart.values.map(function (value, index) {
+      return '<span style="height:' + Math.max(2, Math.round((value / max) * 100)) + '%" title="' + escape(data.chart.labels[index] + ": " + value) + '"></span>';
+    }).join("") + '</div><div class="report-chart-label"><span>' + escape(data.chart.labels[0]) + "</span><span>" + escape(data.chart.labels[data.chart.labels.length - 1]) + "</span></div>" : "";
+    return '<div class="metric-grid">' + (data.metrics || []).map(function (m) { return metric(m.label, escape(m.value)); }).join("") + "</div>" + chart +
+      table({
+        id: tableId || "reportTable",
+        compact: false,
+        columns: data.columns.map(function (c) { return { label: c.label, key: c.key, className: c.num ? "num" : "", sortType: c.num ? "num" : "text" }; }),
+        rows: data.rows,
+        emptyMessage: "No activity in this date range."
+      });
+  }
+
+  function openReport(name, params) {
+    params = params || {};
+    if (/real-?time|whiteboard/i.test(name)) { window.location.hash = "#/realtime"; return; }
+    if (/change log/i.test(name)) { window.location.hash = "#/admin-log"; return; }
+    var today = new Date();
+    var weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - 6);
+    var from = params.from || isoDay(weekAgo);
+    var to = params.to || isoDay(today);
+    var lastData = null;
     openDialog({
       title: name,
       icon: "reports",
@@ -427,39 +432,54 @@
       submitLabel: false,
       cancelLabel: "Close",
       body:
-        '<div class="report-summary"><span><strong>Date range:</strong> ' + escape(formatShortDate(start)) + " &ndash; " + escape(formatShortDate(new Date())) + "</span>" +
-          '<span><strong>Status:</strong> Sample data</span><span class="spacer"></span>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-download-report>' + icon("download") + " Download CSV</button></div>" +
-        '<div class="metric-grid">' +
-          metric("Total Calls", totals.calls.toLocaleString()) +
-          metric("Answer Rate", answerRate + "%") +
-          metric("Drop Rate", dropRate + "%") +
-          metric("Avg Talk", "2:46") +
-        "</div>" +
-        '<div class="report-chart" aria-hidden="true">' + chartBars + "</div>" +
-        '<div class="report-chart-label"><span>' + escape(labels[0]) + "</span><span>" + escape(labels[labels.length - 1]) + "</span></div>" +
-        tableHtml +
-        '<p class="section-note mt-12">This preview uses generated sample data for practice. No live server is connected.</p>',
+        '<form class="report-controls" data-report-form>' +
+          '<label>From <input type="date" name="from" value="' + escape(from) + '" required></label>' +
+          '<label>To <input type="date" name="to" value="' + escape(to) + '" required></label>' +
+          '<button type="submit" class="btn btn-secondary btn-sm">' + icon("refresh") + " Run</button>" +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-download-report>' + icon("download") + " Download CSV</button>" +
+        "</form>" +
+        '<div data-report-body><div class="async-loading">Running report...</div></div>',
       onMount: function (dialog) {
-        var downloadButton = dialog.querySelector("[data-download-report]");
-        if (downloadButton) {
-          downloadButton.addEventListener("click", function () {
-            downloadCSV([
-              { label: "Name", key: "name" },
-              { label: "Calls", key: "calls" },
-              { label: "Answered", key: "answered" },
-              { label: "Dropped", key: "dropped" },
-              { label: "Avg Wait", key: "wait" },
-              { label: "Avg Talk", key: "talk" },
-              { label: "Answer %", key: "conversion" }
-            ], rows, name);
-            showToast("Report CSV downloaded.");
+        var form = dialog.querySelector("[data-report-form]");
+        var body = dialog.querySelector("[data-report-body]");
+        var run = function () {
+          var fd = new FormData(form);
+          var query = { name: name, from: fd.get("from"), to: fd.get("to") };
+          Object.keys(params).forEach(function (key) { if (key !== "from" && key !== "to") query[key] = params[key]; });
+          body.innerHTML = '<div class="async-loading">Running report...</div>';
+          VI.api.get("/reports/run" + VI.api.query(query)).then(function (data) {
+            lastData = data;
+            body.innerHTML = reportHtml(data, "reportPreviewTable");
+          }).catch(function (error) {
+            body.innerHTML = '<div class="empty-state"><h2>Report failed</h2><p>' + escape(error.message) + "</p></div>";
           });
-        }
+        };
+        form.addEventListener("submit", function (event) { event.preventDefault(); run(); });
+        dialog.querySelector("[data-download-report]").addEventListener("click", function () {
+          if (!lastData) return;
+          downloadCSV(lastData.columns.map(function (c) { return { label: c.label, key: c.key }; }), lastData.rows, name);
+          showToast("Report CSV downloaded.");
+        });
+        run();
       }
     });
   }
 
+  // Render a placeholder now and fill it when a promise resolves. Used by the
+  // pages whose data now comes from the server instead of local samples.
+  var asyncSeq = 0;
+  function asyncBlock(promise, render) {
+    var id = "async-" + (++asyncSeq);
+    promise.then(function (data) {
+      var el = document.getElementById(id);
+      if (el) el.outerHTML = render(data);
+    }).catch(function (error) {
+      var el = document.getElementById(id);
+      if (el) el.outerHTML = '<div class="empty-state"><h2>Could not load data</h2><p>' + escape(error.message) + "</p></div>";
+    });
+    return '<div id="' + id + '" class="async-loading">Loading...</div>';
+  }
 
   VI.ui = {
     escape: escape,
@@ -481,6 +501,12 @@
     showToast: showToast,
     confirmDialog: confirmDialog,
     downloadCSV: downloadCSV,
-    openReport: openReport
+    openReport: openReport,
+    reportHtml: reportHtml,
+    asyncBlock: asyncBlock,
+    specFields: specFields,
+    readSpec: readSpec,
+    optionsFrom: optionsFrom,
+    YES_NO: YES_NO
   };
 })();

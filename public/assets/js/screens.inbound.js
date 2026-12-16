@@ -20,10 +20,21 @@
         { key: "name", label: "Group Name", required: true },
         { key: "active", label: "Active", type: "select", options: ["Y", "N"] },
         { key: "color", label: "Color", type: "color" },
-        { key: "nextAgent", label: "Next Agent", type: "select", options: ["NEXT", "NONE"] },
-        { key: "queue", label: "Queue Depth", type: "number", min: 0 }
+        { key: "nextAgent", label: "Next Agent Call", type: "select", options: ["longest_wait_time", "random", "fewest_calls", "oldest_call_finish", "NEXT"] },
+        { key: "priority", label: "Queue Priority", type: "number", min: -99, max: 99 },
+        { key: "dropSeconds", label: "Max Queue Seconds", type: "number", min: 0, max: 7200, hint: "Caller waits this long for an agent before the drop action." },
+        { key: "dropAction", label: "Drop Action", type: "select", options: ["HANGUP", "VOICEMAIL", "IN_GROUP"] },
+        { key: "dropTarget", label: "Drop Target", placeholder: "Voicemail box or in-group ID" },
+        { key: "callTime", label: "Call Time", type: "select", optionsFrom: "admin.callTimes", blank: "24 hours (always open)" },
+        { key: "afterHoursAction", label: "After Hours Action", type: "select", options: ["HANGUP", "VOICEMAIL", "IN_GROUP"] },
+        { key: "afterHoursTarget", label: "After Hours Target", placeholder: "Voicemail box or in-group ID" },
+        { key: "list", label: "New Caller List", type: "select", optionsFrom: "lists", blank: "Default inbound list (998)", hint: "Unknown callers are saved as leads here." },
+        { key: "campaign", label: "Reporting Campaign", type: "select", optionsFrom: "campaigns", blank: "None" },
+        { key: "script", label: "Script", type: "select", optionsFrom: "scripts", blank: "None" },
+        { key: "moh", label: "Music On Hold", type: "select", optionsFrom: "admin.musicOnHold", blank: "default" },
+        { key: "recording", label: "Recording", type: "select", options: ["NEVER", "ALLCALLS"] }
       ],
-      defaults: { active: "Y", color: "#2f80c1", nextAgent: "NEXT", queue: "0" },
+      defaults: { active: "Y", color: "#2f80c1", nextAgent: "longest_wait_time", priority: "0", dropSeconds: "360", dropAction: "VOICEMAIL", afterHoursAction: "VOICEMAIL", recording: "NEVER" },
       columns: [
         { label: "Group ID", key: "id", render: function (row) { return '<span class="strong">' + ui.escape(row.id) + "</span>"; } },
         { label: "Group Name", key: "name" },
@@ -43,13 +54,17 @@
       description: "Direct inward dial numbers mapped to inbound groups or routes.",
       nameKey: "description",
       fields: [
-        { key: "id", label: "DID Number", required: true, pattern: "[0-9]{7,15}" },
+        { key: "id", label: "DID Number", required: true, pattern: "[0-9A-Za-z_+*#-]{2,30}", hint: "The number the carrier sends, or 'default' for unmatched calls." },
         { key: "description", label: "Description", required: true },
         { key: "active", label: "Active", type: "select", options: ["Y", "N"] },
         { key: "group", label: "In-Group", type: "select", optionsFrom: "inboundGroups" },
-        { key: "route", label: "Route", type: "select", options: ["GROUP", "AGENT", "IVR"] }
+        { key: "route", label: "Route", type: "select", options: ["GROUP", "AGENT", "IVR", "HANGUP"] },
+        { key: "user", label: "Agent (AGENT route)", type: "select", optionsFrom: "users", blank: "None" },
+        { key: "menu", label: "Call Menu (IVR route)", type: "select", optionsFrom: "callMenus", blank: "None" },
+        { key: "fpg", label: "Filter Phone Group", type: "select", optionsFrom: "fpgGroups", blank: "No filter" },
+        { key: "fpgAction", label: "Filter Match Action", type: "select", options: ["HANGUP", "GROUP", "IVR"], hint: "What happens when the caller is in the filter group." }
       ],
-      defaults: { active: "Y", route: "GROUP" },
+      defaults: { active: "Y", route: "GROUP", fpgAction: "HANGUP" },
       columns: [
         { label: "DID", key: "id", render: function (row) { return '<span class="strong">' + ui.escape(row.id) + "</span>"; } },
         { label: "Description", key: "description" },
@@ -71,9 +86,11 @@
         { key: "id", label: "Menu ID", required: true, pattern: "[A-Za-z0-9_-]{2,30}" },
         { key: "name", label: "Menu Name", required: true },
         { key: "active", label: "Active", type: "select", options: ["Y", "N"] },
-        { key: "options", label: "Options", type: "number", min: 1, max: 20 }
+        { key: "prompt", label: "Prompt Audio", type: "select", optionsFrom: "admin.audioStore", blank: "None", hint: "Sound file played before waiting for a digit." },
+        { key: "timeout", label: "Digit Timeout (sec)", type: "number", min: 1, max: 120 },
+        { key: "routes", label: "Menu Routes", type: "textarea", span: true, placeholder: "1=GROUP:SALESLINE; 2=GROUP:SUPPORT; 9=VOICEMAIL:8500; t=HANGUP; i=MENU:MAIN", hint: "digit=GROUP:ID, AGENT:USER, MENU:ID, VOICEMAIL:BOX or HANGUP. t = timeout, i = invalid." }
       ],
-      defaults: { active: "Y", options: "3" },
+      defaults: { active: "Y", timeout: "10", routes: "1=GROUP:SALESLINE; t=HANGUP" },
       columns: [
         { label: "Menu ID", key: "id", render: function (row) { return '<span class="strong">' + ui.escape(row.id) + "</span>"; } },
         { label: "Menu Name", key: "name" },
@@ -92,14 +109,13 @@
       nameKey: "name",
       fields: [
         { key: "id", label: "Group ID", required: true, pattern: "[A-Za-z0-9_-]{2,30}" },
-        { key: "name", label: "Group Name", required: true },
-        { key: "numbers", label: "Number Count", type: "number", min: 0 }
+        { key: "name", label: "Group Name", required: true }
       ],
       defaults: { numbers: "0" },
       columns: [
         { label: "Group ID", key: "id", render: function (row) { return '<span class="strong">' + ui.escape(row.id) + "</span>"; } },
         { label: "Group Name", key: "name" },
-        { label: "Numbers", key: "numbers", className: "num", sortType: "num" }
+        { label: "Numbers", key: "numbers", className: "num", sortType: "num", render: function (row) { return '<button type="button" class="row-link" data-action="fpg-numbers" data-id="' + ui.escape(row.id) + '">' + ui.escape(row.numbers || 0) + "</button>"; } }
       ]
     }
   };
@@ -198,10 +214,9 @@
   };
 
   function optionsForField(spec) {
-    if (spec.optionsFrom === "inboundGroups") {
-      return VI.data.state.inboundGroups.map(function (group) {
-        return { value: group.id, label: group.id + " - " + group.name };
-      });
+    if (spec.optionsFrom) {
+      var rows = spec.optionsFrom.split(".").reduce(function (obj, key) { return obj ? obj[key] : null; }, VI.data.state) || [];
+      return ui.optionsFrom(rows, spec.blank, spec.optionsFrom === "dids" ? "description" : "name");
     }
     return (spec.options || []).map(function (option) {
       return { value: option, label: option };
@@ -216,6 +231,7 @@
       else if (spec.key === "id") value = "";
       else if (spec.key === meta.nameKey) value = "";
       else if (spec.optionsFrom === "inboundGroups") value = VI.data.state.inboundGroups[0] ? VI.data.state.inboundGroups[0].id : "";
+      else if (spec.optionsFrom) value = "";
       else value = meta.defaults[spec.key] !== undefined ? meta.defaults[spec.key] : "";
       return ui.field({
         label: spec.label,
@@ -229,7 +245,8 @@
         min: spec.min,
         max: spec.max,
         placeholder: spec.placeholder,
-        span: spec.key === "description"
+        hint: spec.hint,
+        span: spec.key === "description" || spec.span
       });
     }).join("");
     ui.openDialog({
@@ -255,7 +272,7 @@
         }
         if (editing) {
           var index = rows.findIndex(function (item) { return item.id === row.id; });
-          if (index !== -1) rows[index] = record;
+          if (index !== -1) rows[index] = Object.assign({}, row, record);
           ui.showToast(meta.singular + " " + record.id + " updated.");
         } else {
           rows.push(record);
@@ -311,7 +328,7 @@
     });
   }
 
-  function openFpgNumberDialog() {
+  function openFpgNumberDialog(groupId) {
     var groups = VI.data.state.fpgGroups;
     var options = groups.map(function (group) {
       return { value: group.id, label: group.id + " - " + group.name };
@@ -319,28 +336,59 @@
     ui.openDialog({
       title: "Add FPG Number",
       icon: "phone",
-      body: '<p class="dialog-intro">Add a number to a filter phone group. In this practice app the group count is incremented.</p><div class="form-grid">' +
-        ui.field({ label: "Filter Phone Group", name: "group", type: "select", value: options[0] ? options[0].value : "", options: options, span: true }) +
-        ui.field({ label: "Phone Number", name: "number", required: true, pattern: "[0-9]{7,15}", placeholder: "14155550113" }) +
+      body: '<p class="dialog-intro">Add a caller number to a filter phone group. DIDs that use the group apply their filter action to matching callers.</p><div class="form-grid">' +
+        ui.field({ label: "Filter Phone Group", name: "group", type: "select", value: groupId || (options[0] ? options[0].value : ""), options: options, span: true }) +
+        ui.field({ label: "Phone Number", name: "number", required: true, pattern: "[0-9]{3,18}", placeholder: "4155550113" }) +
         ui.field({ label: "Description", name: "description", placeholder: "Optional description" }) +
       "</div>",
       submitLabel: "Add Number",
       onSubmit: function (form) {
         var data = new FormData(form);
-        var groupId = String(data.get("group") || "");
-        var group = groups.find(function (item) { return item.id === groupId; });
+        var gid = String(data.get("group") || "");
         var number = String(data.get("number") || "").trim();
-        if (!group || !number) {
+        if (!gid || !number) {
           ui.showToast("Select a group and enter a number.", "error");
           return false;
         }
-        group.numbers = Number(group.numbers || 0) + 1;
-        VI.data.save();
-        ui.showToast("Number " + number + " added to " + group.id + ".");
-        VI.go("inbound/fpg");
+        VI.api.post("/fpg/" + encodeURIComponent(gid) + "/numbers", { number: number, description: String(data.get("description") || "") }).then(function () {
+          ui.showToast("Number " + number + " added to " + gid + ".");
+          VI.data.reset();
+        }).catch(function (error) { ui.showToast(error.message, "error"); });
       }
     });
   }
+
+  function openFpgNumbersList(groupId) {
+    VI.api.get("/fpg/" + encodeURIComponent(groupId) + "/numbers").then(function (res) {
+      ui.openDialog({
+        title: "Numbers in " + groupId,
+        icon: "filters",
+        wide: true,
+        submitLabel: "Add Number",
+        cancelLabel: "Close",
+        body: ui.table({
+          id: "fpgNumbersTable", compact: true, rows: res.rows, emptyMessage: "No numbers in this group yet.",
+          columns: [
+            { label: "Phone", key: "phone_number" }, { label: "Description", key: "description" },
+            { label: "Remove", sort: false, render: function (r) { return '<button type="button" class="row-link" data-action="fpg-remove" data-group="' + ui.escape(groupId) + '" data-number="' + ui.escape(r.phone_number) + '">REMOVE</button>'; } }
+          ]
+        }),
+        onSubmit: function () { window.setTimeout(function () { openFpgNumberDialog(groupId); }, 30); }
+      });
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
+  }
+
+  VI.actions["fpg-remove"] = function (button) {
+    var gid = button.getAttribute("data-group");
+    var number = button.getAttribute("data-number");
+    VI.api.del("/fpg/" + encodeURIComponent(gid) + "/numbers/" + encodeURIComponent(number)).then(function () {
+      var row = button.closest("tr");
+      if (row) row.remove();
+      ui.showToast(number + " removed.");
+      VI.data.load();
+    }).catch(function (error) { ui.showToast(error.message, "error"); });
+  };
+  VI.actions["fpg-numbers"] = function (button) { openFpgNumbersList(button.getAttribute("data-id")); };
 
   VI.inboundRecordDialog = openInboundRecordDialog;
 
@@ -357,7 +405,7 @@
       return renderInboundListing(meta);
     }
     if (meta.key === "fpg" && action === "add-number") {
-      window.setTimeout(openFpgNumberDialog, 30);
+      window.setTimeout(function () { openFpgNumberDialog(); }, 30);
       return renderInboundListing(meta);
     }
     return renderInboundListing(meta);
