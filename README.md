@@ -57,7 +57,13 @@ The default `TELEPHONY_DRIVER=sim` simulates carriers and phones, so you can cre
    2. Add phones that match `pjsip.conf`.
    3. Add users, a campaign and a list, then load leads. Point your DIDs at context `wave-inbound`.
 
-SQL Server: set `DB_CLIENT=mssql` and the `DB_*` values. The schema is created through Knex, so the same migrations run. Day-to-day testing was done on SQLite and MariaDB, so test SQL Server on staging first.
+SQL Server: set `DB_CLIENT=mssql` and the `DB_*` values (SQL Server 2019/2022). Connections are always encrypted; set `DB_TRUST_SERVER_CERT=true` only when the server uses a self-signed certificate. The same migrations run on all three databases, and the full test suite plus live calls and the load test pass on SQL Server 2022.
+
+In production (`NODE_ENV=production`) the app refuses to start with SQLite, an `http://` public origin, example passwords or AMI secrets, or non-secure session cookies.
+
+Rate limits: `RATE_LIMIT_USER_PER_MIN` (default 600 per signed-in user) and `RATE_LIMIT_IP_PER_MIN` (default 20000, high because a whole floor usually shares one office IP).
+
+`ec2-setup.sh` also disables Ubuntu's deprecated `chan_sip` module (it takes the `/ws` WebSocket and port 5060 away from PJSIP and breaks the web phone) and the duplicate IMAP/ODBC voicemail modules (they unregister `VoiceMail()`).
 
 Logs: `journalctl -u wave-dialer -f`. Health check: `GET /healthz`.
 
@@ -72,6 +78,9 @@ The engine originates every leg with AMI and tracks channels by `ChannelId`. `de
 - `wave-voicemail`.
 - `wave-inbound`: sends `UserEvent(WaveInbound)` for each DID call.
 - `wave-external`: phones with protocol EXTERNAL.
+- `wave-phones`: the context for agent phones. It refuses anything a phone dials itself, since all calls are placed by the dialer (toll-fraud guard).
+
+If Asterisk restarts or crashes, the driver reconnects to AMI, compares its calls with the channels Asterisk still has and closes the lost ones. Agents on a lost call land on the disposition screen with their phone shown as disconnected, and "Call My Phone" brings them back.
 
 Recordings use MixMonitor into `RECORDING_DIR` and play back from the lead screen.
 
@@ -80,9 +89,21 @@ Recordings use MixMonitor into `RECORDING_DIR` and play back from the lead scree
 ```
 npm test                    # SQLite in memory
 TEST_DB=mysql npm test      # MariaDB/MySQL: database wave_test, user wave / wavepass
+TEST_DB=mssql npm test      # SQL Server: database wave_test, user sa, TEST_MSSQL_PASSWORD
 ```
 
-The 19 tests cover the API and permissions, lead import and DNC, ratio and adaptive pacing, drops, manual dial with dispositions and callbacks, inbound routing, IVR and after-hours, remote agents, reports, and the AMI client against a fake Asterisk server.
+The 22 tests cover the API and permissions, lead import and DNC, ratio and adaptive pacing, drops, manual dial with dispositions and callbacks, inbound routing, IVR and after-hours, remote agents, reports, the AMI client against a fake Asterisk server, cancelling ringing calls when the last agent leaves, releasing leads when an agent disappears, and campaign scoping of manual dial.
+
+### Live verification (Asterisk 20.6, December 2026)
+
+Run against a real Asterisk 20.6 (Ubuntu 24.04 package) with SIP test phones and a simulated carrier:
+
+- Outbound: agent phone login into ConfBridge, ratio and adaptive dialing, answer and bridge, script variables, on-demand recording (WAV playback), DTMF, hang-up from either side, dispositions, drops, busy / no answer / congestion results, answering-machine detection.
+- Inbound: DID to in-group, routing to agents, recording, transfer between agents, IVR digit routing, queue timeout to voicemail (message left in the mailbox).
+- Web phone: JsSIP in Chrome registered over the PJSIP WebSocket transport, took the agent call and carried two-way Opus audio with zero packet loss.
+- Load: 30 agents for several minutes, 2,000+ calls, 0 API errors, p95 API time under 70 ms, about 15% of one CPU. Adaptive mode held the drop rate at 2.8% against a 3% target. Database records matched call records exactly afterwards.
+- Recovery: database restart (back in about 6 seconds), Asterisk restart and Asterisk `kill -9` mid-call (agent released in about 3 seconds and took the next call).
+- All of the above passed on SQLite, MariaDB 10.11 and SQL Server 2022.
 
 ## Known limits
 
@@ -91,5 +112,6 @@ The 19 tests cover the API and permissions, lead import and DNC, ratio and adapt
 - DNC is the internal list (system-wide or per campaign). Federal or state DNC scrubbing is not built in: load those numbers into DNC or scrub lists before import.
 - Lead time zones use the `gmt_offset` stored on the lead (set it at import). Daylight saving changes are not applied to stored offsets.
 - The web phone needs HTTPS, the nginx `/ws` proxy and a WebRTC endpoint in `pjsip.conf`. Agents behind strict NAT also need a TURN server in `SIP_ICE_SERVERS`.
-- Calls have not yet been placed against a real Asterisk and carrier from this build. The AMI driver is tested against a simulated AMI server. Run a pilot with a few agents before going live.
+- Not yet verified with your real SIP carrier, real desk phones, or agents' real networks (NAT, TURN). Carriers differ in caller ID rules, codecs and failure codes, so run a pilot with a few agents on your trunk before scaling up.
+- Ringing outbound calls are cancelled (logged NA) when the last active agent of a campaign pauses or logs out, so they are not answered to silence.
 - "VICIdial" is a trademark of the ViciDial Group. This is an independent implementation inspired by its concepts, with no VICIdial code.
