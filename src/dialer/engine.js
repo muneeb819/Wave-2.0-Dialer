@@ -356,6 +356,20 @@ class DialerEngine extends EventEmitter {
     const now = new Date();
     await this.closeSegment(a, now);
     if (a.agent_log_id) await k('agent_log').where('agent_log_id', a.agent_log_id).update({ sub_status: reason === 'LOGOUT' ? (a.pause_code || 'LOGOUT') : reason });
+    // The agent left (browser closed, timeout, forced logout) before dispositioning:
+    // release the lead with NODISP so it is not stuck as INCALL and can be redialed.
+    if ((a.status === 'DISPO' || a.status === 'INCALL') && a.lead_id) {
+      if (a.status === 'INCALL' && a.call_id) {
+        const call = await k('auto_calls').where('call_id', a.call_id).first();
+        if (call) { try { await this.driver.hangup(call.call_id); } catch { /* gone */ } await k('auto_calls').where('call_id', call.call_id).delete(); }
+      }
+      await k('leads').where({ lead_id: a.lead_id, status: 'INCALL' }).update({ status: 'NODISP', modify_date: now });
+      if (a.log_id) {
+        await k('call_log').where({ call_id: a.log_id, status: 'INCALL' }).update({ status: 'NODISP' });
+        await k('call_log').where({ call_id: a.log_id }).whereNull('end_time').update({ end_time: now });
+      }
+      if (a.agent_log_id) await k('agent_log').where('agent_log_id', a.agent_log_id).update({ status: 'NODISP' });
+    }
     await k('live_agents').where('user', a.user).delete();
     await k('hopper').where({ user: a.user }).delete();
     const u = await k('users').where('user', a.user).first();

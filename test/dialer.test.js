@@ -296,3 +296,34 @@ test('when the last agent logs out, still-ringing outbound calls are cancelled a
   const statuses = (await knex('leads').whereIn('phone_number', ['15550000901', '15550000902'])).map(l => l.status);
   assert.deepEqual(statuses, ['NA', 'NA']);
 });
+
+test('an agent who disappears before dispositioning releases the lead as NODISP', async () => {
+  for (const a of await knex('live_agents')) await engine.logout(a.user).catch(() => {});
+  await settle(engine);
+  await knex('hopper').where('campaign_id', 'OUT1').delete();
+  await knex('leads').where('list_id', '100').update({ status: 'SALE' });
+  await knex('leads').insert({ list_id: '100', status: 'NEW', phone_number: '15550000951', first_name: 'Gone', entry_date: new Date() });
+  await knex('campaigns').where('campaign_id', 'OUT1').update({ auto_dial_level: 1 });
+  const s = await agentLoggedIn('a2', 'OUT1');
+  await s.post('/api/v1/agent/ready');
+  await engine.tick(new Date());
+  await settle(engine);
+  const [callId] = sentCalls();
+  assert.ok(callId, 'a call was placed');
+  driver.answer(callId);
+  await settle(engine);
+  assert.equal((await s.get('/api/v1/agent/state')).body.agent.status, 'INCALL');
+  driver.customerHangup(callId);
+  await settle(engine);
+  assert.equal((await s.get('/api/v1/agent/state')).body.agent.status, 'DISPO');
+  // browser closed: no more heartbeats, the sweep logs the agent out
+  await knex('live_agents').where('user', 'a2').update({ last_update: new Date(Date.now() - 10 * 60000) });
+  await engine.tick(new Date());
+  await settle(engine);
+  assert.equal((await knex('live_agents').where('user', 'a2')).length, 0, 'agent was timed out');
+  const lead = await knex('leads').where('phone_number', '15550000951').first();
+  assert.equal(lead.status, 'NODISP');
+  const log = await knex('call_log').where('lead_id', lead.lead_id).first();
+  assert.equal(log.status, 'NODISP');
+  await knex('campaigns').where('campaign_id', 'OUT1').update({ auto_dial_level: 2 });
+});

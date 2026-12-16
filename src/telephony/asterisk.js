@@ -31,8 +31,40 @@ class AsteriskDriver extends EventEmitter {
     this.pendingOut = new Map(); // callId -> unanswered outbound call
     this.answered = new Set();
     this.ami.on('event', e => this.onEvent(e));
-    this.ami.on('connected', () => { this.log.info?.('[asterisk] AMI connected'); this.emit('ready'); });
+    this.ami.on('connected', () => {
+      this.log.info?.('[asterisk] AMI connected');
+      this.emit('ready');
+      this.reconcile().catch(err => this.log.warn?.(`[asterisk] reconcile failed: ${err.message}`));
+    });
     this.ami.on('disconnected', () => { this.log.warn?.('[asterisk] AMI disconnected'); this.emit('down'); });
+  }
+
+  // Unique IDs of every channel Asterisk has right now.
+  liveUniqueids(timeoutMs = 10000) {
+    const id = `wave-chans-${Date.now().toString(36)}`;
+    const ids = new Set();
+    return new Promise((resolve, reject) => {
+      const done = () => { clearTimeout(timer); this.ami.removeListener('event', on); };
+      const timer = setTimeout(() => { done(); reject(new Error('CoreShowChannels timeout')); }, timeoutMs);
+      const on = e => {
+        if (e.ActionID !== id) return;
+        if (e.Event === 'CoreShowChannel' && e.Uniqueid) ids.add(e.Uniqueid);
+        else if (e.Event === 'CoreShowChannelsComplete') { done(); resolve(ids); }
+      };
+      this.ami.on('event', on);
+      this.ami.send({ Action: 'CoreShowChannels', ActionID: id }, { timeoutMs }).catch(err => { done(); reject(err); });
+    });
+  }
+
+  // After an AMI reconnect (Asterisk restarted or crashed, or the link dropped) the Hangup
+  // events for lost channels never arrive. Compare what we track with what Asterisk has and
+  // replay a Hangup for every channel that no longer exists, so calls and agents are closed.
+  async reconcile() {
+    if (!this.live.size && !this.pendingOut.size) return;
+    const present = await this.liveUniqueids();
+    const gone = [...new Set([...this.live, ...this.pendingOut.keys()])].filter(uid => !present.has(uid));
+    for (const uid of gone) this.onEvent({ Event: 'Hangup', Uniqueid: uid, Channel: this.channels.get(uid) || '', Cause: '0', 'Cause-txt': 'PBX_LOST' });
+    if (gone.length) this.log.warn?.(`[asterisk] reconnect: ${gone.length} channel(s) no longer exist in Asterisk, closed them`);
   }
 
   get name() { return 'asterisk'; }

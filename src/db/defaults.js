@@ -9,6 +9,7 @@ const SYSTEM_STATUSES = [
   ['INCALL', 'Lead Being Called', 'N', 'N', 'N', 'N', 'N', 'N'],
   ['DROP', 'Agent Not Available', 'N', 'N', 'N', 'N', 'N', 'N'],
   ['PDROP', 'Outbound Pre-Routing Drop', 'N', 'N', 'N', 'N', 'N', 'N'],
+  ['NODISP', 'Agent Left Without Disposition', 'N', 'Y', 'N', 'N', 'N', 'N'],
   ['NA', 'No Answer AutoDial', 'N', 'N', 'N', 'N', 'N', 'N'],
   ['AA', 'Answering Machine Auto', 'N', 'N', 'N', 'N', 'N', 'N'],
   ['A', 'Answering Machine', 'Y', 'N', 'N', 'N', 'N', 'N'],
