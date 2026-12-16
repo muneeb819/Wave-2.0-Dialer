@@ -99,6 +99,9 @@ function validate() {
     if (config.db.client === 'sqlite') problems.push('Use DB_CLIENT=mysql or mssql in production');
     if (config.db.client !== 'sqlite' && (!config.db.user || !config.db.password)) problems.push('DB_USER and DB_PASSWORD are required');
     if (config.telephony.driver === 'asterisk' && (!config.telephony.ami.username || !config.telephony.ami.secret)) problems.push('AMI_USER and AMI_SECRET are required with TELEPHONY_DRIVER=asterisk');
+    if (/change[-_ ]?me/i.test(config.telephony.ami.secret || '') || (config.telephony.ami.secret && config.telephony.ami.secret.length < 16)) problems.push('AMI_SECRET must be a long random value (16+ characters), not the example placeholder');
+    if (/change[-_ ]?me/i.test(config.db.password || '')) problems.push('DB_PASSWORD is still the example placeholder');
+    if (!config.session.secureCookie) problems.push('SESSION_SECURE_COOKIE must be true in production (the app is served over HTTPS)');
   }
   try { new Intl.DateTimeFormat('en-US', { timeZone: config.timezone }); } catch { problems.push('DIALER_TIMEZONE is not a valid IANA zone'); }
   if (problems.length) throw new Error('Configuration error:\n - ' + problems.join('\n - '));

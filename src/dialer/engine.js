@@ -405,6 +405,12 @@ class DialerEngine extends EventEmitter {
       if (leadId) {
         lead = await k('leads').where('lead_id', leadId).first();
         if (!lead) throw httpError(404, 'Lead not found.');
+        // Agents may only dial leads of their own campaign (its lists or manual-dial list)
+        // or a callback assigned to them; other campaigns' leads stay private.
+        const inCampaign = lead.list_id === (campaign.manual_dial_list_id || '998')
+          || await k('lists').where({ list_id: lead.list_id, campaign_id: a.campaign_id }).first()
+          || await k('callbacks').where({ lead_id: lead.lead_id }).where(w => w.where('user', user).orWhere('campaign_id', a.campaign_id)).first();
+        if (!inCampaign) throw httpError(403, 'This lead does not belong to your campaign.');
       } else {
         const number = digits(phone);
         if (number.length < 3 || number.length > 18) throw httpError(400, 'Enter a valid phone number.');

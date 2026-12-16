@@ -327,3 +327,13 @@ test('an agent who disappears before dispositioning releases the lead as NODISP'
   assert.equal(log.status, 'NODISP');
   await knex('campaigns').where('campaign_id', 'OUT1').update({ auto_dial_level: 2 });
 });
+
+test('manual dial by lead ID is limited to the agent campaign', async () => {
+  for (const a of await knex('live_agents')) await engine.logout(a.user).catch(() => {});
+  await settle(engine);
+  const other = await knex('leads').where('list_id', '100').first();
+  const s = await agentLoggedIn('a1', 'MAN1');
+  const res = await s.post('/api/v1/agent/manual-dial').send({ leadId: other.lead_id });
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+  await s.post('/api/v1/agent/logout');
+});

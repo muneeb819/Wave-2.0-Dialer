@@ -189,6 +189,7 @@ class ResourceService {
   async beforeDelete(r, existing, actor) {
     if (r.key === 'users' && existing.user === actor.user) throw httpError(400, 'You cannot delete your own account.');
     if (r.key === 'users' && Number(existing.user_level) > actor.level) throw httpError(403, 'You cannot delete a user with a higher level than yours.');
+    if (r.key === 'users' && Number(existing.user_level) > actor.level) throw httpError(403, 'You cannot delete a user with a higher level than yours.');
     if (r.key === 'campaigns') {
       const live = await this.knex('live_agents').where('campaign_id', existing.campaign_id).first();
       if (live) throw httpError(409, 'Agents are logged in to this campaign.');
