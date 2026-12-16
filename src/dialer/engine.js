@@ -557,7 +557,7 @@ class DialerEngine extends EventEmitter {
       const next = { ...a, status: goPause ? 'PAUSED' : 'READY' };
       const logId = await this.openLog(next, { paused: goPause, subStatus: code }, now);
       await k('live_agents').where('user', user).update({
-        status: next.status, pause_code: goPause ? code : '', agent_log_id: logId, call_id: '', log_id: '', lead_id: null, ingroup_id: '', last_result: '', last_state_change: now
+        status: next.status, pause_code: goPause ? code : '', agent_log_id: logId, call_id: '', log_id: '', lead_id: null, ingroup_id: '', last_result: status, last_state_change: now
       });
       this.publishAdmin({ event: 'agent-status', user, status: next.status });
       await this.pushAgent(user);
@@ -582,7 +582,7 @@ class DialerEngine extends EventEmitter {
       await this.stopRecording(call);
       await k('call_log').where('call_id', call.log_id).update({ end_time: now, length_in_sec: secondsBetween(call.call_time, now), talk_sec: secondsBetween(call.answer_time || call.call_time, now), term_reason: 'XFER' });
       const logId = `${call.call_id}.x${Date.now().toString(36)}`;
-      await k('call_log').insert({ call_id: logId, channel_id: call.call_id, direction: 'IN', lead_id: call.lead_id, list_id: call.list_id, campaign_id: a.campaign_id, ingroup_id: ingroupId, phone_number: call.phone_number, status: 'QUEUE', call_date: now, answer_time: now });
+      await k('call_log').insert({ call_id: logId, channel_id: call.call_id, direction: 'IN', lead_id: call.lead_id, list_id: call.list_id, campaign_id: a.campaign_id, ingroup_id: ingroupId, did: call.did || '', phone_number: call.phone_number, status: 'QUEUE', call_date: now, answer_time: now });
       await k('auto_calls').where('call_id', call.call_id).update({ status: 'QUEUE', ingroup_id: ingroupId, user: '', log_id: logId, queue_time: now, queue_priority: Number(group.queue_priority) || 0, recording: 'N', last_update: now });
       await k('live_agents').where('user', user).update({ last_result: 'XFER' });
       await this.toDispo(await this.agentRow(user), now);

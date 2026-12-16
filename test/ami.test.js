@@ -76,9 +76,24 @@ test('Asterisk driver: login, originate, AMD answer, redirect to agent conferenc
   fake.send({ Event: 'Hangup', Channel: 'PJSIP/trunk-0001', Uniqueid: callId, Cause: '16', 'Cause-txt': 'Normal Clearing' });
   assert.equal((await hung).cause, 'Normal Clearing');
 
+  await d.originateCustomer({ callId: 'zzz', dialString: 'PJSIP/1@t', callerId: '', timeoutSec: 20, amd: false });
   const failed = wait(d, 'customer:failed');
   fake.send({ Event: 'OriginateResponse', ActionID: 'orig-zzz', Response: 'Failure', Reason: '5' });
   assert.deepEqual(await failed, { callId: 'zzz', reason: 'B' });
+
+  // Hangup can arrive before OriginateResponse: one failure, with the originate reason.
+  await d.originateCustomer({ callId: 'yyy', dialString: 'PJSIP/2@t', callerId: '', timeoutSec: 20, amd: false });
+  const events = [];
+  const onFail = e => events.push(e);
+  d.on('customer:failed', onFail);
+  fake.send({ Event: 'Hangup', Channel: 'PJSIP/t-2', Uniqueid: 'yyy', Cause: '0' });
+  fake.send({ Event: 'OriginateResponse', ActionID: 'orig-yyy', Response: 'Failure', Reason: '8' });
+  // An unanswered call that only reports a Hangup gets its reason from the cause.
+  await d.originateCustomer({ callId: 'xxx', dialString: 'PJSIP/3@t', callerId: '', timeoutSec: 20, amd: false });
+  fake.send({ Event: 'Hangup', Channel: 'PJSIP/t-3', Uniqueid: 'xxx', Cause: '17' });
+  await new Promise(r => setTimeout(r, 1800));
+  d.off('customer:failed', onFail);
+  assert.deepEqual(events, [{ callId: 'yyy', reason: 'CONG' }, { callId: 'xxx', reason: 'B' }]);
 
   const inbound = wait(d, 'inbound:new');
   fake.send({ Event: 'UserEvent', UserEvent: 'WaveInbound', CallID: '1700000.1', DID: '442080000001', CID: '447700900123', Channel: 'PJSIP/carrier-02' });

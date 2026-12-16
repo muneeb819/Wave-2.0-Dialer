@@ -52,6 +52,12 @@ cp "$APP_DIR/deploy/asterisk/extensions_wave.conf" /etc/asterisk/extensions_wave
 grep -q 'extensions_wave.conf' /etc/asterisk/extensions.conf || echo '#include extensions_wave.conf' >> /etc/asterisk/extensions.conf
 grep -q '^\[wave_bridge\]' /etc/asterisk/confbridge.conf 2>/dev/null || cat "$APP_DIR/deploy/asterisk/confbridge_wave.conf" >> /etc/asterisk/confbridge.conf
 grep -q '^enabled=yes' /etc/asterisk/http.conf 2>/dev/null || { [ -f /etc/asterisk/http.conf ] && cp /etc/asterisk/http.conf /etc/asterisk/http.conf.orig; cp "$APP_DIR/deploy/asterisk/http_wave.conf" /etc/asterisk/http.conf; }
+# Ubuntu ships three voicemail modules that register the same application;
+# without this only the failing IMAP/ODBC variants win and VoiceMail() is missing.
+for m in app_voicemail_imap.so app_voicemail_odbc.so; do
+  # must go inside [modules]; appending at the end lands in [global] and is ignored
+  grep -q "noload => $m" /etc/asterisk/modules.conf || sed -i "0,/^\[modules\]/s//[modules]\nnoload => $m/" /etc/asterisk/modules.conf
+done
 mkdir -p /var/spool/asterisk/monitor/wave
 chown asterisk:asterisk /var/spool/asterisk/monitor/wave
 chmod 750 /var/spool/asterisk/monitor/wave

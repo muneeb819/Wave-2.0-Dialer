@@ -7,6 +7,15 @@ const { AmiClient } = require('./ami');
 // Customer calls use their Wave call id as the Asterisk channel uniqueid
 // (Originate ChannelId), so every AMI event can be matched without lookups.
 const REASON = { 0: 'ERI', 1: 'NA', 3: 'NA', 5: 'B', 8: 'CONG' };
+// Q.850 hangup causes of a customer leg that never answered.
+function causeReason(cause) {
+  const c = Number(cause);
+  if (c === 17) return 'B';
+  if ([1, 22, 28].includes(c)) return 'DC';
+  if ([34, 38, 41, 42, 44, 27, 3, 2, 21, 31, 47, 58, 88].includes(c)) return 'CONG';
+  return 'NA';
+}
+const FAIL_GRACE_MS = 1500;
 
 class AsteriskDriver extends EventEmitter {
   constructor(cfg, logger = console) {
@@ -19,6 +28,8 @@ class AsteriskDriver extends EventEmitter {
     this.agentByUser = new Map(); // user -> uniqueid
     this.live = new Set();
     this.recordings = new Map();
+    this.pendingOut = new Map(); // callId -> unanswered outbound call
+    this.answered = new Set();
     this.ami.on('event', e => this.onEvent(e));
     this.ami.on('connected', () => { this.log.info?.('[asterisk] AMI connected'); this.emit('ready'); });
     this.ami.on('disconnected', () => { this.log.warn?.('[asterisk] AMI disconnected'); this.emit('down'); });
@@ -39,11 +50,12 @@ class AsteriskDriver extends EventEmitter {
         if (uid && e.Channel) this.channels.set(uid, e.Channel);
         if (e.ChannelStateDesc === 'Ringing' && !this.agentLegs.has(uid)) this.emit('customer:ringing', { callId: uid });
         if (e.ChannelStateDesc === 'Up' && this.agentLegs.has(uid)) this.emit('agent:answered', { user: this.agentLegs.get(uid), channel: e.Channel });
+        if (e.ChannelStateDesc === 'Up' && this.pendingOut.has(uid)) { this.pendingOut.delete(uid); this.answered.add(uid); }
         break;
       case 'OriginateResponse': {
         const id = String(e.ActionID || '');
         if (id.startsWith('orig-') && e.Response !== 'Success') {
-          this.emit('customer:failed', { callId: id.slice(5), reason: REASON[Number(e.Reason)] || 'ERI' });
+          this.failOnce(id.slice(5), REASON[Number(e.Reason)] || 'ERI');
         } else if (id.startsWith('agent-') && e.Response !== 'Success') {
           const user = id.split('-')[1];
           this.emit('agent:hangup', { user, cause: 'ORIGINATE_' + e.Reason });
@@ -62,7 +74,13 @@ class AsteriskDriver extends EventEmitter {
           this.agentLegs.delete(uid);
           if (this.agentByUser.get(user) === uid) this.agentByUser.delete(user);
           this.emit('agent:hangup', { user, cause: e['Cause-txt'] || e.Cause });
+        } else if (this.pendingOut.has(uid)) {
+          // Never answered. Asterisk may send the Hangup before the
+          // OriginateResponse, so wait briefly and prefer its reason.
+          const reason = causeReason(e.Cause);
+          setTimeout(() => this.failOnce(uid, reason), FAIL_GRACE_MS).unref?.();
         } else {
+          this.answered.delete(uid);
           this.emit('customer:hangup', { callId: uid, cause: e['Cause-txt'] || e.Cause });
         }
         break;
@@ -70,10 +88,19 @@ class AsteriskDriver extends EventEmitter {
     }
   }
 
+  failOnce(callId, reason) {
+    if (!this.pendingOut.has(callId)) return;
+    this.pendingOut.delete(callId);
+    this.live.delete(callId);
+    this.channels.delete(callId);
+    this.emit('customer:failed', { callId, reason });
+  }
+
   onUserEvent(e) {
     const name = e.UserEvent;
     const callId = e.CallID || e.Uniqueid;
     if (e.Channel && callId) this.channels.set(callId, e.Channel);
+    if (name === 'WaveAnswered') { this.pendingOut.delete(callId); this.answered.add(callId); }
     if (name === 'WaveAnswered') this.emit('customer:answered', { callId, amd: (e.AMD || 'HUMAN').toUpperCase(), channel: e.Channel });
     else if (name === 'WaveInbound') this.emit('inbound:new', { callId, did: e.DID || '', cid: e.CID || '', channel: e.Channel });
     else if (name === 'WaveMenuDigit') this.emit('menu:digit', { callId, digit: e.Digit || 't' });
@@ -86,12 +113,20 @@ class AsteriskDriver extends EventEmitter {
   }
 
   async originateCustomer({ callId, dialString, callerId, timeoutSec, amd }) {
-    await this.ami.send({
-      Action: 'Originate', ActionID: 'orig-' + callId, Channel: dialString, ChannelId: callId,
-      Context: 'wave-outbound', Exten: 's', Priority: 1, Timeout: timeoutSec * 1000, Async: 'true',
-      CallerID: callerId || undefined,
-      Variable: [`WAVE_CALLID=${callId}`, `WAVE_AMD=${amd ? 'Y' : 'N'}`]
-    });
+    const now = Date.now();
+    for (const [id, t] of this.pendingOut) if (now - t > 600000) this.pendingOut.delete(id);
+    this.pendingOut.set(callId, now);
+    try {
+      await this.ami.send({
+        Action: 'Originate', ActionID: 'orig-' + callId, Channel: dialString, ChannelId: callId,
+        Context: 'wave-outbound', Exten: 's', Priority: 1, Timeout: timeoutSec * 1000, Async: 'true',
+        CallerID: callerId || undefined,
+        Variable: [`WAVE_CALLID=${callId}`, `WAVE_AMD=${amd ? 'Y' : 'N'}`]
+      });
+    } catch (err) {
+      this.pendingOut.delete(callId);
+      throw err;
+    }
   }
 
   async originateAgent({ user, dialString, conf, callerId }) {
