@@ -54,7 +54,9 @@ grep -q '^\[wave_bridge\]' /etc/asterisk/confbridge.conf 2>/dev/null || cat "$AP
 grep -q '^enabled=yes' /etc/asterisk/http.conf 2>/dev/null || { [ -f /etc/asterisk/http.conf ] && cp /etc/asterisk/http.conf /etc/asterisk/http.conf.orig; cp "$APP_DIR/deploy/asterisk/http_wave.conf" /etc/asterisk/http.conf; }
 # Ubuntu ships three voicemail modules that register the same application;
 # without this only the failing IMAP/ODBC variants win and VoiceMail() is missing.
-for m in app_voicemail_imap.so app_voicemail_odbc.so; do
+# chan_sip (deprecated, still shipped) takes the /ws WebSocket and port 5060 from PJSIP,
+# which breaks the browser web phone, so it is disabled too.
+for m in app_voicemail_imap.so app_voicemail_odbc.so chan_sip.so; do
   # must go inside [modules]; appending at the end lands in [global] and is ignored
   grep -q "noload => $m" /etc/asterisk/modules.conf || sed -i "0,/^\[modules\]/s//[modules]\nnoload => $m/" /etc/asterisk/modules.conf
 done

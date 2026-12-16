@@ -221,10 +221,12 @@
     $("stPhone").textContent = "Phone " + a.phone + ": " + a.phoneState;
     var inCall = status === "INCALL";
     var manual = a.dialMethod === "MANUAL" || a.dialMethod === "INBOUND_MAN";
-    $("btnReady").disabled = !(status === "PAUSED");
+    var phoneUp = a.phoneState === "UP";
+    $("btnReady").disabled = !(status === "PAUSED" && phoneUp);
+    $("btnReady").title = phoneUp ? "" : "Waiting for your phone to connect";
     $("btnPause").disabled = !(status === "READY" || status === "CLOSER");
     $("btnLogout").disabled = inCall;
-    $("btnDialNext").disabled = !(status === "PAUSED" && manual);
+    $("btnDialNext").disabled = !(status === "PAUSED" && manual && phoneUp);
     $("formManual").querySelector("button").disabled = status !== "PAUSED";
     $("btnHangup").disabled = !inCall && !(state.call && !state.call.ended);
     $("btnRecord").disabled = !inCall || a.recordingMode === "NEVER";

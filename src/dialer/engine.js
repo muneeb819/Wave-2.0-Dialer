@@ -319,6 +319,25 @@ class DialerEngine extends EventEmitter {
     const logId = await this.openLog(a, { paused: true, subStatus: code }, now);
     await this.knex('live_agents').where('user', a.user).update({ status: 'PAUSED', pause_code: code, agent_log_id: logId, last_state_change: now });
     this.publishAdmin({ event: 'agent-status', user: a.user, status: 'PAUSED', code });
+    await this.cancelOrphanCalls(a.campaign_id);
+  }
+
+  // When the last active agent of a campaign pauses or logs out, outbound calls that are
+  // still ringing have nobody to go to. Hanging them up now ends them as no-answer (NA)
+  // instead of letting the customer pick up to silence, which would count as a drop.
+  async cancelOrphanCalls(campaignId) {
+    if (!campaignId) return;
+    const k = this.knex;
+    const active = await k('live_agents').where('campaign_id', campaignId).whereNot('status', 'PAUSED').count({ n: '*' }).first();
+    if (Number(active?.n || 0) > 0) return;
+    const ringing = await k('auto_calls').where({ campaign_id: campaignId, direction: 'OUT' }).whereNot('manual', 'Y').whereIn('status', ['SENT', 'RINGING']);
+    for (const c of ringing) {
+      // Record the result first: whatever the driver reports for a cancelled call
+      // (Asterisk sends a generic originate failure) then finds no call and is ignored.
+      await this.safe(c.call_id, () => this.onFailed({ callId: c.call_id, reason: 'NA' }));
+      try { await this.driver.hangup(c.call_id); } catch (err) { this.log.warn?.(`[engine] cancel ${c.call_id}: ${err.message}`); }
+    }
+    if (ringing.length) this.log.info?.(`[engine] ${campaignId}: no agents left, cancelled ${ringing.length} ringing call(s)`);
   }
 
   async logout(user, reason = 'LOGOUT') {
@@ -342,6 +361,7 @@ class DialerEngine extends EventEmitter {
     const u = await k('users').where('user', a.user).first();
     await k('user_log').insert({ user: a.user, event: 'LOGOUT', campaign_id: a.campaign_id, user_group: u ? u.user_group : '', event_time: now });
     if (a.remote !== 'Y') { try { await this.driver.hangupAgent(a.user); } catch { /* phone already gone */ } }
+    await this.cancelOrphanCalls(a.campaign_id);
     this.publishAdmin({ event: 'agent-logout', user: a.user, reason });
     this.bus?.publish('agent:' + a.user, { type: 'logout', reason });
   }

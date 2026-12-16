@@ -273,3 +273,26 @@ test('remote agents are logged in automatically and auto-dispositioned', async (
   await engine.tick(new Date());
   assert.equal(await knex('live_agents').where('user', 'r1').first(), undefined);
 });
+
+test('when the last agent logs out, still-ringing outbound calls are cancelled as no-answer, not dropped', async () => {
+  for (const a of await knex('live_agents').where('campaign_id', 'OUT1')) await engine.logout(a.user).catch(() => {});
+  await settle(engine);
+  await knex('hopper').where('campaign_id', 'OUT1').delete();
+  await knex('leads').where('list_id', '100').update({ status: 'SALE' });
+  const ids = [];
+  for (let i = 1; i <= 2; i++) ids.push((await knex('leads').insert({ list_id: '100', status: 'NEW', phone_number: '1555000090' + i, first_name: 'Orphan' + i, entry_date: new Date() }))[0]);
+  const s = await agentLoggedIn('a3', 'OUT1');
+  assert.equal((await s.post('/api/v1/agent/ready')).body.agent.status, 'READY');
+  await engine.tick(new Date());
+  await settle(engine);
+  const calls = sentCalls();
+  assert.equal(calls.length, 2, 'two lines dialed for the one ready agent');
+  const lo = await s.post('/api/v1/agent/logout');
+  assert.equal(lo.status, 200, JSON.stringify(lo.body));
+  await settle(engine);
+  const hung = driver.log_.filter(x => x.action === 'hangup').map(x => x.callId).sort();
+  assert.deepEqual(hung, [...calls].sort(), 'both ringing calls were hung up');
+  assert.equal((await knex('auto_calls').whereIn('call_id', calls)).length, 0);
+  const statuses = (await knex('leads').whereIn('phone_number', ['15550000901', '15550000902'])).map(l => l.status);
+  assert.deepEqual(statuses, ['NA', 'NA']);
+});
