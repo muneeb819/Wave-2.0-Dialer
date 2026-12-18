@@ -13,6 +13,7 @@
     <div class="brand"><span class="w">WAVE</span><span class="d">dialer</span><span class="badge">AGENT</span></div>
     <div class="bar-info" id="barInfo"></div>
     <nav class="bar-links">
+      <button type="button" id="btnFullscreen" class="link" hidden>Full screen</button>
       <a href="/" id="adminLink" hidden>Admin</a>
       <button type="button" id="btnSignOut" class="link">Sign out</button>
     </nav>
@@ -59,7 +60,7 @@
         <span id="stTimer" class="timer">00:00</span>
         <span id="stCampaign" class="muted"></span>
       </div>
-      <div class="status-phone"><span id="stPhone" class="muted"></span> <span id="stSip" class="muted"></span></div>
+      <div class="status-phone"><span id="stPhone" class="muted"></span> <span id="stSip" class="muted"></span> <button type="button" class="btn ok" id="btnAnswer" hidden>Answer</button></div>
       <div class="status-actions">
         <button type="button" class="btn ok" id="btnReady">Go Ready</button>
         <select id="pauseCode" aria-label="Pause code"><option value="">Pause (no code)</option></select>
@@ -80,15 +81,38 @@
           <button type="button" class="btn" id="btnDialNext">Dial Next Lead</button>
           <button type="button" class="btn danger" id="btnHangup">Hang Up</button>
           <button type="button" class="btn secondary" id="btnRecord">Record</button>
-          <span class="inline">
-            <select id="xferGroup" aria-label="Transfer to"></select>
-            <button type="button" class="btn secondary" id="btnXfer">Transfer</button>
-          </span>
-          <span class="inline">
+          <span class="inline" id="dtmfBox">
             <input id="dtmf" size="6" placeholder="DTMF" pattern="[0-9*#]{1,20}">
             <button type="button" class="btn secondary" id="btnDtmf">Send</button>
+            <button type="button" class="btn secondary" id="btnPadToggle" hidden>Dialpad</button>
           </span>
         </div>
+        <div class="dialpad" id="dialpad" hidden></div>
+
+        <fieldset class="xfer" id="xferBox">
+          <legend>Transfer - Conference</legend>
+          <div class="row">
+            <span class="inline">
+              <select id="xferGroup" aria-label="Transfer to in-group"></select>
+              <button type="button" class="btn secondary" id="btnXfer">Transfer to In-Group</button>
+            </span>
+          </div>
+          <div class="row" id="xferNumberRow">
+            <select id="xferPreset" aria-label="Transfer preset"></select>
+            <input id="xferNumber" placeholder="Number" inputmode="tel" pattern="[0-9+]{3,20}" aria-label="Transfer number">
+          </div>
+          <div class="row xfer-buttons">
+            <button type="button" class="btn secondary" id="btnBlind">Blind Transfer</button>
+            <button type="button" class="btn secondary" id="btnDial3">Dial With Customer</button>
+            <button type="button" class="btn secondary" id="btnParkDial">Park Customer Dial</button>
+            <button type="button" class="btn secondary" id="btnVm">Leave Voicemail</button>
+            <button type="button" class="btn secondary" id="btnPark">Park Customer</button>
+            <button type="button" class="btn secondary" id="btnGrab">Grab Customer</button>
+            <button type="button" class="btn danger" id="btnHang3">Hang Up 3rd Party</button>
+            <button type="button" class="btn warn" id="btnLeave3">Leave 3-Way</button>
+          </div>
+          <p class="muted" id="xferState"></p>
+        </fieldset>
 
         <form id="formLead" class="lead-grid">
           <input type="hidden" name="leadId">
@@ -127,6 +151,23 @@
         <label class="check"><input type="checkbox" id="dispoPause"> Pause after this call</label>
         <button type="button" class="btn ok" id="btnDispo" disabled>Submit</button>
       </div>
+    </section>
+
+    <div class="grid">
+      <section class="card" id="teamCard" hidden>
+        <div class="card-head"><h2>Agents</h2><span class="muted" id="teamMeta"></span></div>
+        <div id="team" class="muted">Loading...</div>
+      </section>
+      <section class="card" id="chatCard" hidden>
+        <div class="card-head"><h2>Chat</h2><select id="chatGroup" aria-label="Chat with user group" class="small-select"></select></div>
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+        <form id="formChat" class="inline chat-form"><input id="chatInput" maxlength="1000" placeholder="Message" aria-label="Chat message"><button type="submit" class="btn">Send</button></form>
+      </section>
+    </div>
+
+    <section class="card" id="callLogCard" hidden>
+      <div class="card-head"><h2>My Calls Today</h2><button type="button" class="link" id="btnCallLog">Refresh</button></div>
+      <div id="callLog" class="muted">Loading...</div>
     </section>
 
     <section class="card">

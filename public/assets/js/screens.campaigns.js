@@ -51,7 +51,8 @@
       { name: "recording", label: "Recording", type: "select", value: "NEVER", options: ["NEVER", "ONDEMAND", "ALLCALLS"] },
       { name: "manualList", label: "Manual Dial List", type: "select", value: "", options: function () { return ui.optionsFrom(st.lists, "First active list"); } },
       { name: "closers", label: "Allowed In-Groups (blended)", value: "", span: true, placeholder: "SALESLINE SUPPORT", hint: "Space separated in-group IDs agents may take inbound calls from: " + (st.inboundGroups || []).map(function (g) { return g.id; }).join(" ") },
-      { name: "xferGroups", label: "Transfer In-Groups", value: "", span: true, placeholder: "CLOSERS", hint: "Space separated in-group IDs agents may transfer to." }
+      { name: "xferGroups", label: "Transfer In-Groups", value: "", span: true, placeholder: "CLOSERS", hint: "Space separated in-group IDs agents may transfer to." },
+      { name: "amMessage", label: "Answering Machine Message", value: "vm-goodbye", pattern: "[A-Za-z0-9_/.-]{0,100}", hint: "Sound file played when an agent uses Leave Voicemail (Audio Store name, no extension)." }
     ];
   }
 
@@ -295,12 +296,14 @@
       slug: "presets",
       title: "Campaign Presets",
       icon: "grid",
-      description: "Reusable dial method and level presets for campaigns.",
+      description: "Transfer presets: numbers agents can transfer or 3-way to from the agent screen. Agents without Dial Override can only use these.",
       columns: [
-        { key: "id", label: "Preset" },
-        { key: "name", label: "Name" },
-        { key: "dialMethod", label: "Dial Method" },
-        { key: "level", label: "Level", inputType: "number" }
+        { key: "id", label: "Preset Name" },
+        { key: "name", label: "Description" },
+        { key: "campaign", label: "Campaign", campaign: true },
+        { key: "number", label: "Preset Number", pattern: "[0-9*#+]{1,50}", hint: "Number dialed through the campaign carrier." },
+        { key: "dtmf", label: "Preset DTMF", pattern: "[0-9*#,]{0,50}", hint: "Digits sent after the third party answers; a comma waits one second." },
+        { key: "hide", label: "Hide Number", inputType: "select", value: "N", hint: "Agents see only the preset name." }
       ]
     },
     acCid: {
@@ -334,7 +337,9 @@
         label: column.label,
         name: column.key,
         type: column.inputType === "select" ? "select" : (column.inputType || "text"),
-        value: editing ? record[column.key] : (column.inputType === "select" ? "Y" : ""),
+        value: editing ? record[column.key] : (column.value !== undefined ? column.value : (column.inputType === "select" ? "Y" : "")),
+        pattern: column.pattern,
+        hint: column.hint,
         options: options ? options.map(function (value) { return { value: value, label: value === "Y" ? "Yes" : "No" }; }) : null,
         required: column.key === "id" || column.key === "name",
         disabled: editing && column.key === "id",
@@ -352,6 +357,7 @@
         config.columns.forEach(function (column) {
           values[column.key] = String(data.get(column.key) || "").trim();
         });
+        if (editing) values.id = record.id; // the ID input is disabled, so the form does not submit it
         if (!values.id) {
           ui.showToast("An ID is required.", "error");
           return false;

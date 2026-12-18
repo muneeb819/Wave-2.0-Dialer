@@ -10,6 +10,7 @@
 const os = require('node:os');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const groups = require('../auth/groups');
 const { EventEmitter } = require('node:events');
 const { Hopper } = require('./hopper');
 const { toDate, secondsBetween, dayKey, digits, httpError, hhmmToMinutes, inWindow, localMinutes, formatStamp } = require('../lib/util');
@@ -29,6 +30,7 @@ class DialerEngine extends EventEmitter {
     this.hopper = new Hopper(knex, { timezone: this.tz, logger });
     this.locks = new Map();
     this.menus = new Map(); // callId -> menu_id while in an IVR
+    this.xferDtmf = new Map(); // xferId -> preset DTMF to send once the third party answers
     this.timer = null;
     this.ticking = false;
     this.lastHopper = 0;
@@ -51,6 +53,8 @@ class DialerEngine extends EventEmitter {
     on('menu:digit', e => e.callId, this.onMenuDigit);
     on('agent:answered', e => 'agent:' + e.user, this.onAgentAnswered);
     on('agent:hangup', e => 'agent:' + e.user, this.onAgentHangup);
+    on('xfer:answered', e => 'xfer:' + e.xferId, this.onXferAnswered);
+    on('xfer:hangup', e => 'xfer:' + e.xferId, this.onXferHangup);
     await this.recover();
     d.start();
     if (timers) {
@@ -187,12 +191,18 @@ class DialerEngine extends EventEmitter {
       const campaign = await this.campaign(campaignId);
       if (!campaign || campaign.active !== 'Y') throw httpError(400, 'Choose an active campaign.');
       const group = await k('user_groups').where('id', u.user_group).first();
-      if (group && group.allowed_campaigns && !/---ALL---/.test(group.allowed_campaigns) && !` ${group.allowed_campaigns} `.includes(` ${campaignId} `)) {
+      if (group && !groups.listAllows(group.allowed_campaigns || '---ALL---', campaignId)) {
         throw httpError(403, 'Your user group is not allowed into this campaign.');
       }
-      if (group && group.force_timeclock === 'Y') {
+      if (group && !(await groups.ipAllowed(k, group.agent_ip_list, ip))) {
+        throw httpError(403, 'Agent login is not allowed from your network (' + (ip || 'unknown IP') + ').');
+      }
+      if (groups.timeclockRequired(group, u)) {
         const open = await k('timeclock').where({ user }).whereNull('punch_out').first();
         if (!open) throw httpError(403, 'Clock in on the Timeclock before logging in.');
+      }
+      if (groups.shiftRule(group, u) !== 'OFF' && !(await groups.shiftOpen(k, group, now, this.tz))) {
+        throw httpError(403, 'You are outside your scheduled shift.');
       }
       const phoneId = String(phone || u.phone_login || '').trim();
       const ph = await k('phones').where('id', phoneId).first();
@@ -265,6 +275,7 @@ class DialerEngine extends EventEmitter {
     const k = this.knex;
     const a = await this.agentRow(user);
     if (!a || a.remote === 'Y') return; // remote agents get a fresh leg per call
+    await this.dropThird(a);
     await k('live_agents').where('user', user).update({ phone_state: 'IDLE', phone_channel: '' });
     if (a.status === 'READY' || a.status === 'QUEUE' || a.status === 'CLOSER') {
       await this.transitionPause(await this.agentRow(user), 'PHONE');
@@ -354,6 +365,7 @@ class DialerEngine extends EventEmitter {
   async logoutInternal(a, reason) {
     const k = this.knex;
     const now = new Date();
+    await this.dropThird(a);
     await this.closeSegment(a, now);
     if (a.agent_log_id) await k('agent_log').where('agent_log_id', a.agent_log_id).update({ sub_status: reason === 'LOGOUT' ? (a.pause_code || 'LOGOUT') : reason });
     // The agent left (browser closed, timeout, forced logout) before dispositioning:
@@ -518,6 +530,7 @@ class DialerEngine extends EventEmitter {
       const a = await this.agentRow(user);
       if (!a) throw httpError(404, 'Not logged in.');
       if (a.status !== 'INCALL') return this.snapshot(user);
+      await this.dropThird(a);
       const call = a.call_id ? await this.knex('auto_calls').where('call_id', a.call_id).first() : null;
       if (call) {
         try { await this.driver.hangup(call.call_id); } catch (err) { this.log.warn?.(`[engine] hangup ${call.call_id}: ${err.message}`); }
@@ -554,6 +567,7 @@ class DialerEngine extends EventEmitter {
       const k = this.knex;
       let a = await this.agentRow(user);
       if (!a) throw httpError(404, 'Not logged in.');
+      await this.dropThird(a);
       if (a.status === 'INCALL') {
         const call = a.call_id ? await k('auto_calls').where('call_id', a.call_id).first() : null;
         if (call) { try { await this.driver.hangup(call.call_id); } catch { /* gone */ } await this.endAgentCall(call, 'AGENT'); }
@@ -629,6 +643,188 @@ class DialerEngine extends EventEmitter {
       this.publishAdmin({ event: 'call-queued', callId: call.call_id, ingroup: ingroupId });
       return this.snapshot(user);
     });
+  }
+
+  // ---- agent transfers (user group "Agent Transfer" permissions) -------------
+  async xferContext(user, flag, { needCall = true } = {}) {
+    const k = this.knex;
+    const a = await this.agentRow(user);
+    if (!a || a.status !== 'INCALL') throw httpError(409, 'You are not on a call.');
+    const { user: u, group } = await groups.groupOf(k, user);
+    if (flag && !groups.xferAllowed(group, flag)) throw httpError(403, 'Your user group is not allowed to do this transfer.');
+    const call = a.call_id ? await k('auto_calls').where('call_id', a.call_id).first() : null;
+    if (needCall && (!call || call.status !== 'INCALL')) throw httpError(409, 'The customer is not connected.');
+    const campaign = await this.campaign(a.campaign_id);
+    return { a, u, group, call, campaign };
+  }
+
+  async transferPresets(campaignId) {
+    return this.knex('campaign_presets').whereIn('campaign_id', [campaignId, '---ALL---']).orderBy('id');
+  }
+
+  // A preset (by id) or, with Dial Override, any typed number.
+  async resolveXferTarget({ group, campaign }, { preset, number }) {
+    if (preset) {
+      const p = (await this.transferPresets(campaign.campaign_id)).find(r => r.id === String(preset));
+      if (!p) throw httpError(400, 'Unknown transfer preset ' + preset + '.');
+      return { number: digits(p.preset_number), dtmf: p.preset_dtmf || '', label: p.preset_hide_number === 'Y' ? p.id : p.preset_number };
+    }
+    if (!groups.xferAllowed(group, 'agent_xfer_dial_override')) throw httpError(403, 'Your user group may only transfer to campaign presets.');
+    const n = digits(number);
+    if (n.length < 3 || n.length > 20) throw httpError(400, 'Enter a number of 3 to 20 digits.');
+    return { number: n, dtmf: '', label: n };
+  }
+
+  async xferDial(campaign, target) {
+    const carrier = await this.resolveCarrier(campaign);
+    if (!carrier) throw httpError(503, 'No active carrier is configured. Add one under Admin > Carriers.');
+    return {
+      dialString: this.buildDialString(carrier, campaign, { phone_code: '', phone_number: target.number }),
+      callerId: await this.resolveCallerId(campaign, target.number)
+    };
+  }
+
+  // The customer leg leaves the dialer (blind transfer, voicemail drop, leave 3-way).
+  async handOff(a, call, termReason, result) {
+    const k = this.knex;
+    const now = new Date();
+    await this.stopRecording(call);
+    try { this.driver.release?.(call.call_id); } catch { /* ignore */ }
+    await k('auto_calls').where('call_id', call.call_id).delete();
+    await k('call_log').where('call_id', call.log_id).update({
+      end_time: now, length_in_sec: secondsBetween(call.call_time, now), talk_sec: secondsBetween(call.answer_time || call.call_time, now), term_reason: termReason
+    });
+    await k('live_agents').where('user', a.user).update({ last_result: result, xfer_call_id: '', xfer_number: '', xfer_state: '' });
+    await this.toDispo(await this.agentRow(a.user), now);
+    this.publishAdmin({ event: 'call-transferred', callId: call.call_id, user: a.user, how: termReason });
+  }
+
+  async blindTransferNumber(user, target) {
+    return this.serial('agent:' + user, async () => {
+      const ctx = await this.xferContext(user, 'agent_xfer_blind_transfer');
+      if (ctx.a.xfer_state) throw httpError(409, 'Finish the 3-way call first.');
+      const t = await this.resolveXferTarget(ctx, target);
+      const { dialString, callerId } = await this.xferDial(ctx.campaign, t);
+      await this.driver.blindTransfer(ctx.call.call_id, dialString, callerId);
+      await this.handOff(ctx.a, ctx.call, 'BLINDXFER', 'XFER');
+      return this.snapshot(user);
+    });
+  }
+
+  async leaveVoicemail(user) {
+    return this.serial('agent:' + user, async () => {
+      const ctx = await this.xferContext(user, 'agent_xfer_vm_transfer');
+      if (ctx.a.xfer_state) throw httpError(409, 'Finish the 3-way call first.');
+      await this.driver.playMessage(ctx.call.call_id, ctx.campaign?.am_message_exten || 'vm-goodbye');
+      await this.handOff(ctx.a, ctx.call, 'VMDROP', 'AL');
+      return this.snapshot(user);
+    });
+  }
+
+  // Dial a third party into the agent's conference; park=true puts the customer on hold first.
+  async dialThird(user, target, { park = false } = {}) {
+    return this.serial('agent:' + user, async () => {
+      const k = this.knex;
+      const ctx = await this.xferContext(user, park ? 'agent_xfer_park_customer_dial' : 'agent_xfer_dial_with_customer');
+      if (ctx.a.xfer_state) throw httpError(409, 'A 3-way call is already in progress.');
+      const t = await this.resolveXferTarget(ctx, target);
+      const { dialString, callerId } = await this.xferDial(ctx.campaign, t);
+      const xferId = this.newCallId();
+      if (park) await this.driver.hold(ctx.call.call_id, 'default');
+      await k('live_agents').where('user', user).update({ xfer_call_id: xferId, xfer_number: t.label, xfer_state: park ? 'PARKED_DIALING' : 'DIALING' });
+      this.xferDtmf.set(xferId, t.dtmf);
+      try {
+        await this.driver.originateThird({ xferId, dialString, conf: ctx.a.conf_exten, callerId, timeoutSec: 45 });
+      } catch (err) {
+        this.xferDtmf.delete(xferId);
+        await k('live_agents').where('user', user).update({ xfer_call_id: '', xfer_number: '', xfer_state: '' });
+        if (park) await this.driver.bridge(ctx.call.call_id, ctx.a.conf_exten).catch(() => {});
+        throw httpError(502, 'Could not dial ' + t.label + ': ' + err.message);
+      }
+      await this.pushAgent(user);
+      return this.snapshot(user);
+    });
+  }
+
+  async agentByXfer(xferId) {
+    return xferId ? this.knex('live_agents').where('xfer_call_id', xferId).first() : null;
+  }
+
+  async onXferAnswered({ xferId }) {
+    const a = await this.agentByXfer(xferId);
+    if (!a) { try { await this.driver.hangupThird(xferId); } catch { /* ignore */ } return; }
+    const parked = a.xfer_state.startsWith('PARKED_');
+    await this.knex('live_agents').where('user', a.user).update({ xfer_state: parked ? 'PARKED_UP' : 'UP' });
+    const dtmf = this.xferDtmf.get(xferId);
+    this.xferDtmf.delete(xferId);
+    if (dtmf) {
+      const send = async () => { for (const part of dtmf.split(',')) { if (part) await this.driver.sendDtmf(xferId, part).catch(() => {}); await new Promise(r => setTimeout(r, 1000)); } };
+      send();
+    }
+    await this.pushAgent(a.user);
+  }
+
+  async onXferHangup({ xferId, reason }) {
+    this.xferDtmf.delete(xferId);
+    const a = await this.agentByXfer(xferId);
+    if (!a) return;
+    await this.knex('live_agents').where('user', a.user).update({ xfer_call_id: '', xfer_number: '', xfer_state: a.xfer_state.startsWith('PARKED_') && a.status === 'INCALL' ? 'PARKED' : '' });
+    this.bus?.publish('agent:' + a.user, { type: 'xfer-ended', reason: reason || 'NORMAL' });
+    await this.pushAgent(a.user);
+  }
+
+  async hangupThirdParty(user) {
+    return this.serial('agent:' + user, async () => {
+      const a = await this.agentRow(user);
+      if (!a || !a.xfer_call_id) throw httpError(409, 'There is no third party on the line.');
+      await this.driver.hangupThird(a.xfer_call_id);
+      return this.snapshot(user);
+    });
+  }
+
+  // Park the customer on hold during a 3-way (or any call) / bring them back.
+  async parkCustomer(user) {
+    return this.serial('agent:' + user, async () => {
+      const ctx = await this.xferContext(user, 'agent_xfer_park_3way');
+      if (ctx.a.xfer_state.startsWith('PARKED')) return this.snapshot(user);
+      await this.driver.hold(ctx.call.call_id, 'default');
+      await this.knex('live_agents').where('user', user).update({ xfer_state: ctx.a.xfer_state ? 'PARKED_' + ctx.a.xfer_state : 'PARKED' });
+      await this.pushAgent(user);
+      return this.snapshot(user);
+    });
+  }
+
+  async grabCustomer(user) {
+    return this.serial('agent:' + user, async () => {
+      const ctx = await this.xferContext(user, null);
+      if (!ctx.a.xfer_state.startsWith('PARKED')) return this.snapshot(user);
+      await this.driver.bridge(ctx.call.call_id, ctx.a.conf_exten);
+      await this.knex('live_agents').where('user', user).update({ xfer_state: ctx.a.xfer_state.replace(/^PARKED_?/, '') });
+      await this.pushAgent(user);
+      return this.snapshot(user);
+    });
+  }
+
+  // Agent drops out; customer and third party keep talking in a conference of their own.
+  async leaveThreeWay(user) {
+    return this.serial('agent:' + user, async () => {
+      const ctx = await this.xferContext(user, 'agent_xfer_consultative');
+      if (ctx.a.xfer_state !== 'UP') throw httpError(409, 'Leave 3-way needs the customer and the third party both on the line.');
+      const used = new Set((await this.knex('live_agents').select('conf_exten')).map(r => r.conf_exten));
+      let conf;
+      do conf = String(8700000 + crypto.randomInt(99999)); while (used.has(conf));
+      await this.driver.moveToConference(ctx.call.call_id, ctx.a.xfer_call_id, conf);
+      await this.handOff(ctx.a, ctx.call, 'LEAVE3WAY', 'XFER');
+      return this.snapshot(user);
+    });
+  }
+
+  // End any third-party leg the agent still has (dispo, logout, phone dropped).
+  async dropThird(a) {
+    if (!a?.xfer_call_id) return;
+    this.xferDtmf.delete(a.xfer_call_id);
+    try { await this.driver.hangupThird(a.xfer_call_id); } catch { /* gone */ }
+    await this.knex('live_agents').where('user', a.user).update({ xfer_call_id: '', xfer_number: '', xfer_state: '' });
   }
 
   async record(user, on) {
@@ -1054,6 +1250,17 @@ class DialerEngine extends EventEmitter {
     // web agents that stopped polling (closed browser) are logged out
     const dead = await k('live_agents').where('remote', 'N').whereNotIn('status', ['INCALL']).where('last_update', '<', new Date(now.getTime() - 120000));
     for (const a of dead) await this.safe('agent:' + a.user, async () => { const f = await this.agentRow(a.user); if (f && f.status !== 'INCALL') await this.logoutInternal(f, 'TIMEOUT'); });
+    // shift enforcement ALL / ADMIN_EXEMPT: agents are logged out when their shift ends (never mid-call)
+    const onShift = await k('live_agents').where('remote', 'N').whereIn('status', ['READY', 'PAUSED', 'CLOSER']);
+    for (const a of onShift) {
+      const { user: u, group } = await groups.groupOf(k, a.user);
+      if (groups.shiftRule(group, u) !== 'ALL') continue;
+      if (await groups.shiftOpen(k, group, now, this.tz)) continue;
+      await this.safe('agent:' + a.user, async () => {
+        const f = await this.agentRow(a.user);
+        if (f && ['READY', 'PAUSED', 'CLOSER'].includes(f.status)) { await this.logoutInternal(f, 'SHIFT'); this.log.info?.(`[engine] ${a.user}: shift ended, logged out`); }
+      });
+    }
   }
 
   async adapt(now) {
@@ -1207,6 +1414,7 @@ class DialerEngine extends EventEmitter {
         conf: a.conf_exten, phone: a.phone, phoneState: a.phone_state, callsToday: Number(a.calls_today || 0), since: toDate(a.last_state_change)?.toISOString(),
         closers: String(a.closer_campaigns || '').trim().split(/\s+/).filter(Boolean), lastResult: a.last_result || '', recordingMode: campaign?.recording || 'NEVER'
       },
+      xfer: { state: a.xfer_state || '', number: a.xfer_number || '' },
       call: call ? {
         callId: call.call_id, direction: call.direction, status: call.status, phone: call.phone_number, ingroup: call.ingroup_id, did: call.did,
         started: toDate(call.call_time)?.toISOString(), answered: toDate(call.answer_time)?.toISOString(), recording

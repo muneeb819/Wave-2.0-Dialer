@@ -67,3 +67,21 @@ tr.due td { background: #fff4e0; }
   .grid { grid-template-columns: 1fr; }
   .lead-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.xfer { margin-top: 4px; }
+.xfer .row { margin-bottom: 6px; }
+.xfer select, .xfer input { width: auto; margin: 0; }
+.xfer-buttons .btn { padding: 6px 10px; }
+.xfer-state-on { color: #b83232; font-weight: 700; }
+.dialpad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; margin: 0 0 12px; }
+.dialpad button { padding: 10px 0; font: 700 16px/1 system-ui, sans-serif; border: 1px solid #c9d5e1; background: #f3f6f9; border-radius: 4px; cursor: pointer; }
+.small-select { width: auto; margin: 0; }
+.chat-log { height: 180px; overflow: auto; background: #f8fafc; border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; font-size: 13px; }
+.chat-log .msg b { color: #0d6a93; margin-right: 6px; }
+.chat-log .msg.self b { color: #1f8a4c; }
+.chat-form { display: flex; }
+.chat-form input { flex: 1; width: auto; }
+.st-READY, .st-CLOSER { color: #1f8a4c; font-weight: 700; }
+.st-INCALL, .st-QUEUE { color: #b83232; font-weight: 700; }
+.st-PAUSED { color: #c27a12; font-weight: 700; }
+.st-DISPO { color: #6a4bb3; font-weight: 700; }
+.st-LOGGED { color: #6b7f92; }

@@ -3,6 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const fs = require('node:fs');
 const path = require('node:path');
+const groups = require('../auth/groups');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { resources } = require('../resources/registry');
 const { requireLevel } = require('../auth/sessions');
@@ -47,11 +48,40 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
   // Everything below requires a session.
   r.use((req, res, next) => (req.user ? next() : next(httpError(401, 'Please sign in.'))));
 
+  // User group policy: load the caller's group once per request and apply its IP lists.
+  r.use(wrap(async (req, res, next) => {
+    req.group = await knex('user_groups').where('id', req.user.group).first() || null;
+    if (req.group && !(await groups.ipAllowed(knex, req.group.api_ip_list, req.ip))) throw httpError(403, 'API access is not allowed from your network.');
+    const agentPath = req.path.startsWith('/agent/') || req.path.startsWith('/timeclock/');
+    if (!agentPath && req.group && !(await groups.ipAllowed(knex, req.group.admin_ip_list, req.ip))) throw httpError(403, 'Admin access is not allowed from your network.');
+    next();
+  }));
+
+  // Admin viewable groups / call times: managers only see the user groups and call times their group allows.
+  const scopeRows = (req, key, rows) => {
+    const viewGroups = groups.adminGroupFilter(req.group);
+    if (key === 'users' && viewGroups) return rows.filter(row => viewGroups.includes(row.group));
+    if (key === 'groups' && viewGroups) return rows.filter(row => viewGroups.includes(row.id));
+    if (key === 'admin.callTimes' && req.group && !groups.listAllows(req.group.admin_viewable_call_times || '---ALL---', '__none__')) {
+      const ids = groups.words(req.group.admin_viewable_call_times);
+      return rows.filter(row => ids.includes(row.id));
+    }
+    return rows;
+  };
+  const assertUserInScope = async (req, key, id, body) => {
+    if (key !== 'users') return;
+    const viewGroups = groups.adminGroupFilter(req.group);
+    if (!viewGroups) return;
+    const existing = id ? await knex('users').where('user', id).first() : null;
+    if (existing && !viewGroups.includes(existing.user_group)) throw httpError(403, 'That user is outside the user groups you can manage.');
+    if (body && body.group !== undefined && !viewGroups.includes(String(body.group))) throw httpError(403, 'You cannot put users into group ' + body.group + '.');
+  };
+
   // ---- admin bootstrap: the whole UI state in one request --------------------
   r.get('/bootstrap', requireLevel(MANAGER), wrap(async (req, res) => {
     const state = { admin: {}, campaignConfig: {} };
     for (const key of Object.keys(resources)) {
-      const rows = await service.list(key);
+      const rows = scopeRows(req, key, await service.list(key));
       if (key.startsWith('admin.')) state.admin[key.slice(6)] = rows;
       else if (key.startsWith('campaignConfig.')) state.campaignConfig[key.slice(15)] = rows;
       else state[key] = rows;
@@ -66,10 +96,19 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
 
   // ---- generic collections -------------------------------------------------------
   const keyOk = key => { if (!resources[key]) throw httpError(404, 'Unknown collection.'); return key; };
-  r.get('/collections/:key', requireLevel(MANAGER), wrap(async (req, res) => res.json({ rows: await service.list(keyOk(req.params.key)) })));
-  r.post('/collections/:key', requireLevel(ADMIN), wrap(async (req, res) => res.status(201).json({ row: await service.create(keyOk(req.params.key), req.body || {}, actor(req)) })));
-  r.put('/collections/:key/:id', requireLevel(ADMIN), wrap(async (req, res) => res.json({ row: await service.update(keyOk(req.params.key), req.params.id, req.body || {}, actor(req)) })));
-  r.delete('/collections/:key/:id', requireLevel(ADMIN), wrap(async (req, res) => { await service.remove(keyOk(req.params.key), req.params.id, actor(req)); res.json({ ok: true }); }));
+  r.get('/collections/:key', requireLevel(MANAGER), wrap(async (req, res) => res.json({ rows: scopeRows(req, req.params.key, await service.list(keyOk(req.params.key))) })));
+  r.post('/collections/:key', requireLevel(ADMIN), wrap(async (req, res) => {
+    await assertUserInScope(req, keyOk(req.params.key), null, { group: req.body?.group ?? '' });
+    res.status(201).json({ row: await service.create(req.params.key, req.body || {}, actor(req)) });
+  }));
+  r.put('/collections/:key/:id', requireLevel(ADMIN), wrap(async (req, res) => {
+    await assertUserInScope(req, keyOk(req.params.key), req.params.id, req.body || {});
+    res.json({ row: await service.update(req.params.key, req.params.id, req.body || {}, actor(req)) });
+  }));
+  r.delete('/collections/:key/:id', requireLevel(ADMIN), wrap(async (req, res) => {
+    await assertUserInScope(req, keyOk(req.params.key), req.params.id, null);
+    await service.remove(req.params.key, req.params.id, actor(req)); res.json({ ok: true });
+  }));
 
   // Timeclock punches for managers (level 7) use the same collection API.
   r.post('/timeclock/punch', requireLevel(AGENT), wrap(async (req, res) => {
@@ -183,8 +222,20 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
   }));
 
   // ---- reports / real time -------------------------------------------------------------
-  r.get('/reports/run', requireLevel(MANAGER), wrap(async (req, res) => res.json(await reports.run(String(req.query.name || ''), req.query))));
-  r.get('/realtime', requireLevel(MANAGER), wrap(async (req, res) => res.json(await reports.live())));
+  r.get('/reports/run', requireLevel(MANAGER), wrap(async (req, res) => {
+    const name = String(req.query.name || '');
+    if (!groups.reportAllowed(req.group, name)) throw httpError(403, 'Your user group is not allowed to run the report "' + name + '".');
+    res.json(await reports.run(name, req.query));
+  }));
+  r.get('/realtime', requireLevel(MANAGER), wrap(async (req, res) => {
+    const live = await reports.live();
+    const viewGroups = groups.adminGroupFilter(req.group);
+    if (viewGroups) {
+      const allowed = new Set((await knex('users').whereIn('user_group', viewGroups).select('user')).map(u => u.user));
+      live.agents = live.agents.filter(a => allowed.has(a.user));
+    }
+    res.json(live);
+  }));
   r.get('/servers', requireLevel(MANAGER), wrap(async (req, res) => res.json({ rows: await serverRows(knex), telephony: engine.driver.status() })));
   r.get('/admin-log', requireLevel(ADMIN), wrap(async (req, res) => {
     const rows = await knex('admin_log').orderBy('id', 'desc').limit(Math.min(Number(req.query.limit) || 200, 1000));
@@ -215,24 +266,100 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
   }));
 
   // ---- AGENT console ---------------------------------------------------------------
+  const agentGroup = async (req) => (await groups.groupOf(knex, req.user.user)).group || {};
+  const yes = v => v === 'Y';
+  async function chatGroupsFor(group) {
+    const all = (await knex('user_groups').select('id', 'name').orderBy('id'));
+    const list = groups.words(group.agent_allowed_chat_groups ?? '---ALL---');
+    if (list.some(x => ['---ALL---', 'ALL-GROUPS'].includes(x))) return all;
+    return all.filter(g => list.includes(g.id));
+  }
+
   r.get('/agent/options', requireLevel(AGENT), wrap(async (req, res) => {
     const u = await knex('users').where('user', req.user.user).first();
-    const group = await knex('user_groups').where('id', u.user_group).first();
+    const group = await agentGroup(req);
     let campaigns = await knex('campaigns').where('active', 'Y').select('campaign_id', 'campaign_name', 'dial_method', 'closer_campaigns', 'xfer_groups');
-    if (group && group.allowed_campaigns && !/---ALL---/.test(group.allowed_campaigns)) {
-      const allowed = new Set(group.allowed_campaigns.split(/\s+/));
-      campaigns = campaigns.filter(c => allowed.has(c.campaign_id));
-    }
+    campaigns = campaigns.filter(c => groups.listAllows(group.allowed_campaigns || '---ALL---', c.campaign_id));
     const ingroups = await knex('inbound_groups').where('active', 'Y').select('group_id', 'group_name', 'group_color');
     const pauseCodes = await knex('pause_codes').select('id', 'name');
+    const presets = await knex('campaign_presets').select('id', 'campaign_id', 'preset_number', 'preset_hide_number').orderBy('id');
+    const x = flag => groups.xferAllowed(group, flag);
     res.json({
       user: req.user,
-      campaigns: campaigns.map(c => ({ id: c.campaign_id, name: c.campaign_name, dialMethod: c.dial_method, closers: String(c.closer_campaigns || '').split(/\s+/).filter(Boolean), xferGroups: String(c.xfer_groups || '').split(/\s+/).filter(Boolean) })),
+      campaigns: campaigns.map(c => ({
+        id: c.campaign_id, name: c.campaign_name, dialMethod: c.dial_method, closers: String(c.closer_campaigns || '').split(/\s+/).filter(Boolean), xferGroups: String(c.xfer_groups || '').split(/\s+/).filter(Boolean),
+        presets: presets.filter(p => p.campaign_id === c.campaign_id || p.campaign_id === '---ALL---').map(p => ({ id: p.id, number: p.preset_hide_number === 'Y' ? '' : p.preset_number }))
+      })),
       ingroups: ingroups.map(g => ({ id: g.group_id, name: g.group_name, color: g.group_color })),
       pauseCodes,
       phone: u.phone_login || '',
-      sip: { wss: process.env.SIP_WSS || '', domain: process.env.SIP_DOMAIN || '', iceServers: iceServers() }
+      group: {
+        id: group.id || '', fullscreen: yes(group.agent_fullscreen), statusView: groups.words(group.agent_status_viewable_groups ?? '---ALL---').length > 0,
+        statusViewTime: yes(group.agent_status_view_time), callLogView: yes(group.agent_call_log_view),
+        chatGroups: (await chatGroupsFor(group)).map(g => ({ id: g.id, name: g.name })),
+        xfer: {
+          consultative: x('agent_xfer_consultative'), dialOverride: x('agent_xfer_dial_override'), voicemail: x('agent_xfer_vm_transfer'), blind: x('agent_xfer_blind_transfer'),
+          dialWithCustomer: x('agent_xfer_dial_with_customer'), parkCustomerDial: x('agent_xfer_park_customer_dial'), park3way: x('agent_xfer_park_3way')
+        }
+      },
+      sip: {
+        wss: group.webphone_url_override || process.env.SIP_WSS || '', domain: process.env.SIP_DOMAIN || '', iceServers: iceServers(),
+        dialpad: group.webphone_dialpad_override && group.webphone_dialpad_override !== 'DISABLED' ? group.webphone_dialpad_override : '',
+        autoAnswer: group.webphone_auto_answer_override && group.webphone_auto_answer_override !== 'DISABLED' ? group.webphone_auto_answer_override : ''
+      }
     });
+  }));
+
+  // Agent Status View: which agents this agent may see (VICIdial "Agent Status Viewable Groups").
+  r.get('/agent/team', requireLevel(AGENT), wrap(async (req, res) => {
+    const group = await agentGroup(req);
+    const list = groups.words(group.agent_status_viewable_groups ?? '---ALL---');
+    if (!list.length) throw httpError(403, 'Agent status view is turned off for your user group.');
+    const me = await knex('live_agents').where('user', req.user.user).first();
+    const everyone = list.some(x => ['---ALL---', 'ALL-GROUPS'].includes(x));
+    const groupIds = list.filter(x => !['---ALL---', 'ALL-GROUPS', 'CAMPAIGN-AGENTS', 'NOT-LOGGED-IN-AGENTS'].includes(x));
+    const users = await knex('users').where('active', 'Y').select('user', 'full_name', 'user_group');
+    const byUser = new Map(users.map(u => [u.user, u]));
+    const live = await knex('live_agents').select('user', 'campaign_id', 'status', 'pause_code', 'last_state_change');
+    const visible = a => everyone || groupIds.includes(byUser.get(a.user)?.user_group) || (list.includes('CAMPAIGN-AGENTS') && me && a.campaign_id === me.campaign_id);
+    const now = Date.now();
+    const rows = live.filter(visible).map(a => ({
+      user: a.user, name: byUser.get(a.user)?.full_name || '', group: byUser.get(a.user)?.user_group || '', campaign: a.campaign_id, status: a.status, pauseCode: a.pause_code || '',
+      seconds: yes(group.agent_status_view_time) ? Math.max(0, Math.round((now - toDate(a.last_state_change).getTime()) / 1000)) : null
+    }));
+    if (list.includes('NOT-LOGGED-IN-AGENTS')) {
+      const on = new Set(live.map(a => a.user));
+      for (const u of users) if (!on.has(u.user) && (everyone || groupIds.includes(u.user_group))) rows.push({ user: u.user, name: u.full_name || '', group: u.user_group, campaign: '', status: 'LOGGED OUT', pauseCode: '', seconds: null });
+    }
+    res.json({ rows: rows.sort((a, b) => a.user.localeCompare(b.user)), showTime: yes(group.agent_status_view_time) });
+  }));
+
+  // Agent Call Log View: the agent's own calls today.
+  r.get('/agent/call-log', requireLevel(AGENT), wrap(async (req, res) => {
+    const group = await agentGroup(req);
+    if (!yes(group.agent_call_log_view)) throw httpError(403, 'Call log view is turned off for your user group.');
+    const since = new Date(Date.now() - 24 * 3600 * 1000);
+    const rows = await knex('call_log').where('user', req.user.user).where('call_date', '>=', since).orderBy('call_date', 'desc').limit(200);
+    res.json({ rows: rows.map(c => ({ when: formatStamp(c.call_date, config.timezone), direction: c.direction, phone: c.phone_number, campaign: c.campaign_id, ingroup: c.ingroup_id || '', status: c.status, seconds: Number(c.length_in_sec || 0), lead: c.lead_id ? String(c.lead_id) : '' })) });
+  }));
+
+  // Agent chat, limited to "Agent Allowed Chat Groups". Room per user group.
+  const chatRoom = async (req, id) => {
+    const allowed = await chatGroupsFor(await agentGroup(req));
+    if (!allowed.some(g => g.id === id)) throw httpError(403, 'You cannot chat with that user group.');
+    return 'group:' + id;
+  };
+  r.get('/agent/chat', requireLevel(AGENT), wrap(async (req, res) => {
+    const room = await chatRoom(req, String(req.query.group || ''));
+    const rows = await knex('chat_messages').where('room', room).orderBy('id', 'desc').limit(50);
+    res.json({ rows: rows.reverse().map(x => ({ id: String(x.id), user: x.user, message: x.message, at: toDate(x.created_at).toISOString() })) });
+  }));
+  r.post('/agent/chat', requireLevel(AGENT), wrap(async (req, res) => {
+    const room = await chatRoom(req, String(req.body?.group || ''));
+    const message = String(req.body?.message || '').trim().slice(0, 1000);
+    if (!message) throw httpError(400, 'Type a message.');
+    await knex('chat_messages').insert({ user: req.user.user, room, message, created_at: new Date() });
+    res.status(201).json({ ok: true });
   }));
 
   r.get('/agent/state', requireLevel(AGENT), wrap(async (req, res) => {
@@ -260,6 +387,14 @@ function buildApi({ knex, config, sessions, service, leads, engine, reports, bus
     status: req.body?.status, callbackAt: req.body?.callbackAt, callbackUserOnly: Boolean(req.body?.callbackUserOnly), comments: req.body?.comments || '', pauseAfter: Boolean(req.body?.pauseAfter)
   })));
   r.post('/agent/transfer', requireLevel(AGENT), agentAction(req => engine.transfer(req.user.user, String(req.body?.ingroup || ''))));
+  const target = req => ({ preset: req.body?.preset ? String(req.body.preset).slice(0, 40) : '', number: String(req.body?.number || '').slice(0, 30) });
+  r.post('/agent/xfer/blind', requireLevel(AGENT), agentAction(req => engine.blindTransferNumber(req.user.user, target(req))));
+  r.post('/agent/xfer/voicemail', requireLevel(AGENT), agentAction(req => engine.leaveVoicemail(req.user.user)));
+  r.post('/agent/xfer/dial', requireLevel(AGENT), agentAction(req => engine.dialThird(req.user.user, target(req), { park: Boolean(req.body?.park) })));
+  r.post('/agent/xfer/hangup-third', requireLevel(AGENT), agentAction(req => engine.hangupThirdParty(req.user.user)));
+  r.post('/agent/xfer/park', requireLevel(AGENT), agentAction(req => engine.parkCustomer(req.user.user)));
+  r.post('/agent/xfer/grab', requireLevel(AGENT), agentAction(req => engine.grabCustomer(req.user.user)));
+  r.post('/agent/xfer/leave', requireLevel(AGENT), agentAction(req => engine.leaveThreeWay(req.user.user)));
   r.post('/agent/record', requireLevel(AGENT), agentAction(req => engine.record(req.user.user, Boolean(req.body?.on))));
   r.post('/agent/dtmf', requireLevel(AGENT), agentAction(req => engine.dtmf(req.user.user, String(req.body?.digits || '').slice(0, 20))));
   r.put('/agent/lead/:id', requireLevel(AGENT), agentAction(req => engine.updateLead(req.user.user, idParam(req.params.id), req.body || {})));

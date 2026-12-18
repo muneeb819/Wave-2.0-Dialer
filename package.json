@@ -1,6 +1,6 @@
 {
   "name": "wave-dialer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Wave Dialer: contact-center dialer backend (VICIdial-style) with admin UI, agent console, dialer engine and Asterisk AMI integration",
   "private": true,
   "main": "src/server.js",

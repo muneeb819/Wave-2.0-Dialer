@@ -20,6 +20,8 @@ MySQL / MariaDB (default) or SQL Server    SIP carrier, agent phones
 | Dialer engine | Hopper with call-time windows per lead time zone, recycle rules, list mix, lead filters, DNC, max attempts and callbacks. RATIO, MANUAL, ADAPT_HARD_LIMIT, ADAPT_AVG, ADAPT_TAPERED and INBOUND_MAN dial methods, drop timer, AMD, AC-CID and CID group caller IDs. |
 | Inbound | DID routing to in-groups, agents or IVR menus, filter phone groups, call times with after-hours actions, queue priority and timeouts, music on hold, voicemail, blended agents (closer campaigns), transfers to in-groups. |
 | Agent console | `/agent/`: campaign login, ready and pause with pause codes, manual dial, dial next lead, hang up, dispositions with hotkeys, scheduled callbacks (anyone or my own), transfer, record on demand, DTMF, editable lead, script with `--A--field--B--` variables, timeclock, and an optional browser web phone (JsSIP over WSS). |
+| User groups | The full VICIdial "Modify a Users Group" page, and every setting is enforced: forced timeclock login (Y / ADMIN_EXEMPT), shift enforcement (START / ALL / ADMIN_EXEMPT) with group shifts and shift weekdays, allowed campaigns, agent status viewable groups (incl. CAMPAIGN-AGENTS and NOT-LOGGED-IN-AGENTS) and view time, agent call log view, the seven agent transfer permissions, agent fullscreen, allowed chat groups, allowed reports, admin viewable groups and call times, admin / agent / API IP lists, and web phone URL, dialpad and auto-answer overrides. |
+| Transfers | Agent "Transfer - Conference" panel: transfer to in-group, blind transfer, dial with customer (3-way), park customer and dial, park and grab customer, hang up third party, leave 3-way, leave voicemail message (campaign answering machine message), campaign transfer presets with DTMF and hidden numbers, and dial override. |
 | Reports | Real-Time Main Report (auto refresh), outbound, inbound, service level, DID, IVR, hourly, list statuses, lead source, agent performance, agent time, user group, timeclock and server reports with CSV export; admin change log. |
 | Security | Session cookies (HttpOnly, SameSite=Strict, hashed in the database), scrypt passwords, CSRF header and Origin check, per-user lockout plus per-IP rate limit, role checks on every endpoint, audit log of every change. |
 
@@ -92,7 +94,7 @@ TEST_DB=mysql npm test      # MariaDB/MySQL: database wave_test, user wave / wav
 TEST_DB=mssql npm test      # SQL Server: database wave_test, user sa, TEST_MSSQL_PASSWORD
 ```
 
-The 22 tests cover the API and permissions, lead import and DNC, ratio and adaptive pacing, drops, manual dial with dispositions and callbacks, inbound routing, IVR and after-hours, remote agents, reports, the AMI client against a fake Asterisk server, cancelling ringing calls when the last agent leaves, releasing leads when an agent disappears, and campaign scoping of manual dial.
+The 29 tests cover the API and permissions, every user group setting and all transfer types, lead import and DNC, ratio and adaptive pacing, drops, manual dial with dispositions and callbacks, inbound routing, IVR and after-hours, remote agents, reports, the AMI client against a fake Asterisk server, cancelling ringing calls when the last agent leaves, releasing leads when an agent disappears, and campaign scoping of manual dial.
 
 ### Live verification (Asterisk 20.6, December 2026)
 
@@ -104,6 +106,7 @@ Run against a real Asterisk 20.6 (Ubuntu 24.04 package) with SIP test phones and
 - Load: 30 agents for several minutes, 2,000+ calls, 0 API errors, p95 API time under 70 ms, about 15% of one CPU. Adaptive mode held the drop rate at 2.8% against a 3% target. Database records matched call records exactly afterwards.
 - Recovery: database restart (back in about 6 seconds), Asterisk restart and Asterisk `kill -9` mid-call (agent released in about 3 seconds and took the next call).
 - All of the above passed on SQLite, MariaDB 10.11 and SQL Server 2022.
+- Transfers (1.2.0): 3-way with customer, park and grab during a 3-way, hang up third party, leave 3-way (customer and third party keep talking), leave voicemail message, blind transfer, park customer and dial a busy number, and permissions switched off in the user group, all checked against the live ConfBridge membership and channels.
 
 ## Known limits
 

@@ -101,6 +101,36 @@ class SimDriver extends EventEmitter {
     setImmediate(() => this.emit('agent:hangup', { user, cause: 'NORMAL_CLEARING' }));
   }
 
+  // ---- transfers ---------------------------------------------------------
+  async blindTransfer(callId, dialString) {
+    if (!this.calls.has(callId)) throw new Error('No live channel for call ' + callId);
+    this.record('blindTransfer', { callId, dialString });
+  }
+  async playMessage(callId, sound) {
+    if (!this.calls.has(callId)) throw new Error('No live channel for call ' + callId);
+    this.record('playMessage', { callId, sound });
+  }
+  async originateThird({ xferId, dialString, conf }) {
+    this.xfers = this.xfers || new Map();
+    this.xfers.set(xferId, { conf, dialString });
+    this.record('originateThird', { xferId, dialString, conf });
+    if (this.cfg.autoEvents) this.later(500, () => this.xferAnswer(xferId));
+  }
+  async hangupThird(xferId) {
+    if (!this.xfers?.has(xferId)) return;
+    this.xfers.delete(xferId);
+    this.record('hangupThird', { xferId });
+    setImmediate(() => this.emit('xfer:hangup', { xferId, reason: 'AGENT' }));
+  }
+  async moveToConference(callId, xferId, conf) {
+    this.record('moveToConference', { callId, xferId, conf });
+    this.calls.delete(callId);
+    this.xfers?.delete(xferId);
+  }
+  release(callId) { this.calls.delete(callId); }
+  xferAnswer(xferId) { if (this.xfers?.has(xferId)) this.emit('xfer:answered', { xferId }); }
+  xferHangup(xferId, reason = 'NA') { if (this.xfers?.delete(xferId)) this.emit('xfer:hangup', { xferId, reason }); }
+
   async startRecording(callId, filename) { this.record('record', { callId, filename }); return `sim://${filename}.wav`; }
   async stopRecording(callId) { this.record('stopRecord', { callId }); }
   async sendDtmf(callId, digits) { this.record('dtmf', { callId, digits }); }

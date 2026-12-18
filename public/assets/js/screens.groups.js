@@ -5,41 +5,102 @@
   VI.pages = VI.pages || {};
   VI.actions = VI.actions || {};
 
+  var YN = [{ value: "Y", label: "Y" }, { value: "N", label: "N" }];
+
+  function idOptions(rows, labelKey) {
+    return (rows || []).map(function (row) { return { value: row.id, label: row.id + (row[labelKey || "name"] ? " - " + row[labelKey || "name"] : "") }; });
+  }
+  function reportNames() {
+    var seen = {};
+    return (VI.reportNames || []).concat(["User Group Hourly Report"]).filter(function (n) { if (seen[n]) return false; seen[n] = true; return true; });
+  }
+
+  // The VICIdial "Modify a Users Group" page, field for field. Every setting is enforced by the server.
+  function groupSpec(editing) {
+    var st = VI.data.state;
+    var admin = st.admin || {};
+    var groups = idOptions(st.groups);
+    var ipLists = [{ value: "---DISABLED---", label: "---DISABLED---" }].concat(idOptions(admin.ipLists));
+    return [
+      { section: "User Group" },
+      { name: "id", label: "User Group", required: !editing, disabled: editing, pattern: "[A-Za-z0-9_-]{2,30}", placeholder: "e.g. Support_Team" },
+      { name: "name", label: "Description", required: true, placeholder: "Group description" },
+      { name: "force", label: "Force Timeclock Login", type: "select", value: "N", options: ["N", "Y", "ADMIN_EXEMPT"], hint: "Users must clock in on the Timeclock before they can log in to a campaign. ADMIN_EXEMPT lets level 8 and 9 users skip it." },
+      { name: "shiftEnforcement", label: "Shift Enforcement", type: "select", value: "OFF", options: ["OFF", "START", "ALL", "ADMIN_EXEMPT"], hint: "START: agents can only log in during a group shift. ALL: also logged out when the shift ends. ADMIN_EXEMPT: ALL, but level 8 and 9 are exempt." },
+      { name: "second", label: "Second Dial", type: "number", value: "0", min: 0 },
+      { name: "campaigns", label: "Allowed Campaigns", type: "checks", span: true, value: "---ALL---",
+        options: [{ value: "---ALL---", label: "ALL-CAMPAIGNS - USERS CAN VIEW ANY CAMPAIGN" }].concat(idOptions(st.campaigns)),
+        hint: "Campaigns users in this group can log in to and administer." },
+      { name: "shifts", label: "Group Shifts", type: "checks", span: true, value: "", options: idOptions(admin.shifts), hint: "Shifts used by Shift Enforcement. Set them up under Admin > Shifts." },
+      { section: "Agent Screen" },
+      { name: "statusGroups", label: "Agent Status Viewable Groups", type: "checks", span: true, value: "---ALL---",
+        options: [{ value: "---ALL---", label: "ALL-GROUPS - Users can view any user group" }, { value: "CAMPAIGN-AGENTS", label: "CAMPAIGN-AGENTS - Agents in the same campaign" },
+          { value: "NOT-LOGGED-IN-AGENTS", label: "NOT-LOGGED-IN-AGENTS - Also show agents who are logged out" }].concat(groups),
+        hint: "Which agents show in the agent screen's Agents view. Leave all unchecked to turn the view off." },
+      { name: "statusViewTime", label: "Agent Status View Time", type: "select", value: "N", options: YN, hint: "Show how long each agent has been in their status." },
+      { name: "callLogView", label: "Agent Call Log View", type: "select", value: "N", options: YN, hint: "Agents can see their own calls from today." },
+      { name: "fullscreen", label: "Agent Fullscreen", type: "select", value: "N", options: YN, hint: "The agent screen opens full screen." },
+      { name: "chatGroups", label: "Agent Allowed Chat Groups", type: "checks", span: true, value: "---ALL---",
+        options: [{ value: "---ALL---", label: "ALL-GROUPS - Chat with any user group" }].concat(groups) },
+      { section: "Agent Allowed Transfers" },
+      { name: "xferConsultative", label: "Agent Transfer Consultative", type: "select", value: "Y", options: YN, hint: "Leave a 3-way call so the customer and the third party keep talking." },
+      { name: "xferDialOverride", label: "Agent Transfer Dial Override", type: "select", value: "Y", options: YN, hint: "Type any number. With N, agents can only use the campaign's transfer presets." },
+      { name: "xferVoicemail", label: "Agent Transfer Voicemail Message", type: "select", value: "Y", options: YN, hint: "Play the campaign's answering machine message to the customer and hang up." },
+      { name: "xferBlind", label: "Agent Transfer Blind", type: "select", value: "Y", options: YN },
+      { name: "xferDialWithCustomer", label: "Agent Transfer Dial With Customer", type: "select", value: "Y", options: YN, hint: "Dial a third party with the customer on the line (3-way)." },
+      { name: "xferParkCustomerDial", label: "Agent Transfer Park Customer Dial", type: "select", value: "Y", options: YN, hint: "Put the customer on hold, then dial a third party." },
+      { name: "xferPark3way", label: "Agent 3-Way Park Customer", type: "select", value: "Y", options: YN, hint: "Park and grab the customer during a call." },
+      { section: "Administration" },
+      { name: "reports", label: "Allowed Reports", type: "checks", joiner: ",", span: true, value: "ALL REPORTS",
+        options: [{ value: "ALL REPORTS", label: "ALL REPORTS" }].concat(reportNames()) },
+      { name: "adminGroups", label: "Admin Viewable Groups", type: "checks", span: true, value: "---ALL---",
+        options: [{ value: "---ALL---", label: "---ALL--- - Manage any user group" }].concat(groups), hint: "User groups that managers in this group can see and edit." },
+      { name: "adminCallTimes", label: "Admin Viewable Call Times", type: "checks", span: true, value: "---ALL---",
+        options: [{ value: "---ALL---", label: "---ALL--- - Any call time" }].concat(idOptions(admin.callTimes)) },
+      { name: "adminIpList", label: "Admin IP List", type: "select", value: "---DISABLED---", options: ipLists, hint: "Admin screens only from these addresses (Admin > IP Lists)." },
+      { name: "agentIpList", label: "Agent IP List", type: "select", value: "---DISABLED---", options: ipLists, hint: "Agent login only from these addresses." },
+      { name: "apiIpList", label: "API IP List", type: "select", value: "---DISABLED---", options: ipLists, hint: "Any API use only from these addresses." },
+      { section: "Web Phone" },
+      { name: "webphoneUrl", label: "Webphone URL Override", span: true, value: "", placeholder: "wss://pbx.example.com:8089/ws", pattern: "wss?://[A-Za-z0-9.:/_-]+", hint: "Leave blank to use the system web phone address." },
+      { name: "webphoneDialpad", label: "Webphone Dialpad Override", type: "select", value: "DISABLED", options: ["DISABLED", "Y", "N", "TOGGLE", "TOGGLE_OFF"] },
+      { name: "webphoneAutoAnswer", label: "Webphone Auto-Answer Override", type: "select", value: "DISABLED", options: ["DISABLED", "Y", "N"] }
+    ];
+  }
+
   function openGroupDialog(group) {
     var editing = Boolean(group);
+    var spec = groupSpec(editing);
     ui.openDialog({
-      title: editing ? "Modify User Group " + group.id : "Add A New User Group",
+      title: editing ? "Modify A Users Group Entry: " + group.id : "Add A New User Group",
       icon: editing ? "edit" : "groups",
-      body: '<div class="form-grid">' +
-        ui.field({ label: "User Group", name: "id", value: editing ? group.id : "", required: !editing, disabled: editing, pattern: "[A-Za-z0-9_-]{2,30}", placeholder: "e.g. Support_Team" }) +
-        ui.field({ label: "Group Name", name: "name", value: editing ? group.name : "", required: true, placeholder: "Group display name" }) +
-        ui.field({ label: "Second Dial", name: "second", type: "number", value: editing ? group.second : "0", min: 0 }) +
-        ui.field({ label: "Force Timeclock", name: "force", type: "select", value: editing ? group.force : "N", options: [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }], hint: "Agents must clock in before they can log in to a campaign." }) +
-        ui.field({ label: "Allowed Campaigns", name: "campaigns", value: editing ? group.campaigns || "" : "---ALL---", span: true, hint: "Space separated campaign IDs, or ---ALL---." }) +
-      "</div>",
+      wide: true,
+      body: '<div class="form-grid">' + ui.specFields(spec, group || null) + "</div>",
       submitLabel: editing ? "Save Group" : "Add Group",
       onSubmit: function (form) {
-        var data = new FormData(form);
-        var record = {
-          id: editing ? group.id : String(data.get("id") || "").trim(),
-          name: String(data.get("name") || "").trim(),
-          second: String(data.get("second") || "0"),
-          force: String(data.get("force") || "N"),
-          campaigns: String(data.get("campaigns") || "").trim()
-        };
-        if (editing) record = Object.assign({}, group, record);
+        var record = ui.readSpec(spec, form);
+        if (editing) record = Object.assign({}, group, record, { id: group.id });
+        else record.id = String(record.id || "").trim();
+        ["campaigns", "statusGroups", "chatGroups", "adminGroups", "adminCallTimes"].forEach(function (key) {
+          // ALL wins over a list of individual entries
+          if ((" " + record[key] + " ").indexOf(" ---ALL--- ") !== -1) record[key] = "---ALL---";
+        });
+        if (/(^|,)ALL REPORTS(,|$)/.test(record.reports)) record.reports = "ALL REPORTS";
         if (!record.id || !record.name) {
-          ui.showToast("User group ID and name are required.", "error");
+          ui.showToast("User group ID and description are required.", "error");
           return false;
         }
         if (!editing && VI.data.state.groups.some(function (item) { return item.id === record.id; })) {
           ui.showToast("That user group already exists.", "error");
           return false;
         }
+        if (record.shiftEnforcement !== "OFF" && !record.shifts) {
+          ui.showToast("Choose at least one Group Shift for Shift Enforcement.", "error");
+          return false;
+        }
         if (editing) {
           var index = VI.data.state.groups.findIndex(function (item) { return item.id === group.id; });
           if (index !== -1) VI.data.state.groups[index] = record;
-          ui.showToast("User group " + record.id + " updated.");
+          ui.showToast("User group " + record.id + " saved.");
         } else {
           VI.data.state.groups.push(record);
           ui.showToast("User group " + record.id + " added.");
@@ -94,8 +155,14 @@
         { label: "Group Name", key: "name" },
         { label: "Users", key: "users", className: "num", sortType: "num" },
         { label: "Active Users", key: "active", className: "num", sortType: "num" },
-        { label: "2nd", key: "second", className: "num", sortType: "num" },
-        { label: "Force Timeclock", key: "force", render: function (row) { return ui.activeBadge(row.force); } },
+        { label: "Force Timeclock", key: "force", render: function (row) { return row.force === "N" ? ui.activeBadge("N") : ui.escape(row.force === "Y" ? "Y" : row.force); } },
+        { label: "Shift Enforcement", key: "shiftEnforcement" },
+        { label: "Allowed Campaigns", key: "campaigns", render: function (row) { var c = String(row.campaigns || ""); return ui.escape(c === "---ALL---" ? "ALL" : (c.length > 40 ? c.slice(0, 40) + "..." : c || "(none)")); } },
+        { label: "Transfers", sort: false, render: function (row) {
+          var t = [["Blind", row.xferBlind], ["3-Way", row.xferDialWithCustomer], ["Park", row.xferParkCustomerDial], ["VM", row.xferVoicemail]]
+            .filter(function (x) { return x[1] !== "N"; }).map(function (x) { return x[0]; });
+          return ui.escape(t.join(", ") || "none");
+        } },
         { label: "Modify", sort: false, render: function (row) {
           return '<button type="button" class="row-link" data-action="edit-user-group" data-id="' + ui.escape(row.id) + '">MODIFY</button>';
         } }

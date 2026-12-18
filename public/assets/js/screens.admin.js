@@ -18,8 +18,9 @@
       columns: cols([{ key: "id", label: "ID" }, { key: "name", label: "Name" }, { key: "start", label: "Start" }, { key: "end", label: "Stop" }, { key: "active", label: "Active" }])
     },
     shifts: {
-      dataKey: "shifts", title: "Shifts", icon: "calendar", description: "Agent shifts used by timeclock reports.",
-      columns: cols([{ key: "id", label: "ID" }, { key: "name", label: "Name" }, { key: "start", label: "Start" }, { key: "end", label: "Stop" }])
+      dataKey: "shifts", title: "Shifts", icon: "calendar", description: "Agent shifts, used by user group Shift Enforcement and timeclock reports.",
+      columns: cols([{ key: "id", label: "ID" }, { key: "name", label: "Name" }, { key: "start", label: "Start", hint: "24-hour HH:MM" }, { key: "end", label: "Stop", hint: "24-hour HH:MM; earlier than Start for overnight shifts" },
+        { key: "weekdays", label: "Days", value: "0123456", hint: "Days the shift starts on: 0=Sun 1=Mon ... 6=Sat. 12345 = Monday to Friday." }])
     },
     phones: {
       dataKey: "phones", title: "Phones", icon: "phone", description: "Registered agent phone extensions.",
@@ -173,7 +174,7 @@
         options: isYesNo ? [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }] : column.options || null,
         hint: column.hint,
         span: column.textarea || column.formOnly,
-        value: editing ? record[column.key] : (isYesNo ? (column.key === "active" || column.key === "selectable" ? "Y" : "N") : column.options ? column.options[0] : ""),
+        value: editing ? record[column.key] : column.value !== undefined ? column.value : (isYesNo ? (column.key === "active" || column.key === "selectable" ? "Y" : "N") : column.options ? column.options[0] : ""),
         required: column.key === "id" || (column.key === "name" && meta.columns.some(function (item) { return item.key === "name"; })),
         disabled: editing && column.key === "id"
       });
@@ -189,6 +190,7 @@
         meta.columns.forEach(function (column) {
           if (!column.readOnly) values[column.key] = String(data.get(column.key) || "").trim();
         });
+        if (editing) values.id = record.id; // the ID input is disabled, so the form does not submit it
         if (!values.id) {
           ui.showToast("An ID is required.", "error");
           return false;

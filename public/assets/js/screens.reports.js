@@ -40,6 +40,8 @@
       links: ["Server Performance Report", "Maximum System Stats", "Admin Change Log"]
     }
   ];
+  // Report names, used by the user group "Allowed Reports" setting.
+  VI.reportNames = reportGroupsLeft.concat(reportGroupsRight).reduce(function (all, g) { return all.concat(g.links); }, []);
 
   function reportSection(group) {
     return '<section aria-labelledby="report-' + group.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase() + '">' +

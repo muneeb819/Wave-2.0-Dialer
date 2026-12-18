@@ -30,6 +30,7 @@ class AsteriskDriver extends EventEmitter {
     this.recordings = new Map();
     this.pendingOut = new Map(); // callId -> unanswered outbound call
     this.answered = new Set();
+    this.xferLegs = new Set(); // third-party legs of 3-way / consult transfers
     this.ami.on('event', e => this.onEvent(e));
     this.ami.on('connected', () => {
       this.log.info?.('[asterisk] AMI connected');
@@ -80,6 +81,8 @@ class AsteriskDriver extends EventEmitter {
         break;
       case 'Newstate':
         if (uid && e.Channel) this.channels.set(uid, e.Channel);
+        if (e.ChannelStateDesc === 'Up' && this.xferLegs.has(uid)) this.emit('xfer:answered', { xferId: uid });
+        if (this.xferLegs.has(uid)) break;
         if (e.ChannelStateDesc === 'Ringing' && !this.agentLegs.has(uid)) this.emit('customer:ringing', { callId: uid });
         if (e.ChannelStateDesc === 'Up' && this.agentLegs.has(uid)) this.emit('agent:answered', { user: this.agentLegs.get(uid), channel: e.Channel });
         if (e.ChannelStateDesc === 'Up' && this.pendingOut.has(uid)) { this.pendingOut.delete(uid); this.answered.add(uid); }
@@ -88,6 +91,9 @@ class AsteriskDriver extends EventEmitter {
         const id = String(e.ActionID || '');
         if (id.startsWith('orig-') && e.Response !== 'Success') {
           this.failOnce(id.slice(5), REASON[Number(e.Reason)] || 'ERI');
+        } else if (id.startsWith('xfer-') && e.Response !== 'Success') {
+          const xferId = id.slice(5);
+          if (this.xferLegs.delete(xferId)) this.emit('xfer:hangup', { xferId, reason: REASON[Number(e.Reason)] || 'ERI' });
         } else if (id.startsWith('agent-') && e.Response !== 'Success') {
           const user = id.split('-')[1];
           this.emit('agent:hangup', { user, cause: 'ORIGINATE_' + e.Reason });
@@ -101,7 +107,10 @@ class AsteriskDriver extends EventEmitter {
         if (!uid) break;
         this.live.delete(uid);
         this.channels.delete(uid);
-        if (this.agentLegs.has(uid)) {
+        if (this.xferLegs.has(uid)) {
+          this.xferLegs.delete(uid);
+          this.emit('xfer:hangup', { xferId: uid, reason: causeReason(e.Cause) });
+        } else if (this.agentLegs.has(uid)) {
           const user = this.agentLegs.get(uid);
           this.agentLegs.delete(uid);
           if (this.agentByUser.get(user) === uid) this.agentByUser.delete(user);
@@ -221,6 +230,58 @@ class AsteriskDriver extends EventEmitter {
     const ch = this.channels.get(callId);
     if (ch && this.recordings.has(callId)) await this.ami.send({ Action: 'StopMixMonitor', Channel: ch });
     this.recordings.delete(callId);
+  }
+
+  // ---- transfers -----------------------------------------------------------
+  // Blind transfer: the customer leg leaves the dialer and is dialed through to dialString.
+  async blindTransfer(callId, dialString, callerId) {
+    const Channel = this.channelOf(callId);
+    await this.ami.send({ Action: 'Setvar', Channel, Variable: 'WAVE_XFER_DIAL', Value: dialString });
+    if (callerId) await this.ami.send({ Action: 'Setvar', Channel, Variable: 'WAVE_XFER_CID', Value: callerId });
+    await this.ami.send({ Action: 'Redirect', Channel, Context: 'wave-xfer', Exten: 's', Priority: 1 });
+  }
+
+  // Agent "leave voicemail": plays the campaign's message to the customer, then hangs up.
+  async playMessage(callId, sound) {
+    const Channel = this.channelOf(callId);
+    await this.ami.send({ Action: 'Setvar', Channel, Variable: 'WAVE_VM_MSG', Value: sound });
+    await this.ami.send({ Action: 'Redirect', Channel, Context: 'wave-vmdrop', Exten: 's', Priority: 1 });
+  }
+
+  // Third-party leg dialed straight into the agent's conference (3-way / consult).
+  async originateThird({ xferId, dialString, conf, callerId, timeoutSec = 45 }) {
+    this.xferLegs.add(xferId);
+    try {
+      await this.ami.send({
+        Action: 'Originate', ActionID: 'xfer-' + xferId, Channel: dialString, ChannelId: xferId,
+        Context: 'wave-conf', Exten: conf, Priority: 1, Timeout: timeoutSec * 1000, Async: 'true', CallerID: callerId || undefined
+      });
+    } catch (err) {
+      this.xferLegs.delete(xferId);
+      throw err;
+    }
+  }
+
+  async hangupThird(xferId) {
+    const ch = this.channels.get(xferId);
+    if (ch) await this.ami.send({ Action: 'Hangup', Channel: ch, Cause: 16 });
+    else if (this.xferLegs.delete(xferId)) this.emit('xfer:hangup', { xferId, reason: 'AGENT' });
+  }
+
+  // Agent leaves a 3-way: customer and third party continue in a new conference of their own.
+  async moveToConference(callId, xferId, conf) {
+    const cust = this.channelOf(callId);
+    const third = this.channels.get(xferId);
+    const msg = { Action: 'Redirect', Channel: cust, Context: 'wave-conf', Exten: conf, Priority: 1 };
+    if (third) Object.assign(msg, { ExtraChannel: third, ExtraContext: 'wave-conf', ExtraExten: conf, ExtraPriority: 1 });
+    await this.ami.send(msg);
+    this.xferLegs.delete(xferId);
+    this.channels.delete(callId); this.live.delete(callId); this.answered.delete(callId);
+  }
+
+  // Forget a customer leg the dialer has handed off (blind transfer, voicemail drop).
+  release(callId) {
+    this.channels.delete(callId); this.live.delete(callId); this.answered.delete(callId); this.pendingOut.delete(callId);
   }
 
   async sendDtmf(callId, digits) {

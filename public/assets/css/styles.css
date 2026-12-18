@@ -1191,3 +1191,10 @@ input[type="radio"] { width: 15px; height: 15px; accent-color: #0b6f8c; flex: no
 .plain-list { list-style: none; margin: 6px 0 12px; padding: 0; font-size: 13px; }
 .plain-list li { padding: 4px 0; border-bottom: 1px solid #eef2f6; }
 .plain-list audio { height: 28px; vertical-align: middle; }
+
+/* checkbox lists (user group permissions etc.) */
+.check-field { border: 1px solid #c9d6e0; border-radius: 4px; padding: 6px 10px 8px; margin: 0; min-width: 0; }
+.check-field legend { padding: 0 4px; font-weight: 600; }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 12px; max-height: 190px; overflow: auto; }
+.check-item { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; padding: 2px 0; cursor: pointer; }
+.check-field .check-item input[type="checkbox"] { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; border: 0; box-shadow: none; }

@@ -109,6 +109,20 @@
       (options.autocomplete ? ' autocomplete="' + escape(options.autocomplete) + '"' : "") +
       (options.disabled ? " disabled" : "");
     var control;
+    if (options.type === "checks") {
+      // Multi-select as a checkbox list; value is a space (or options.joiner) separated string.
+      var joiner = options.joiner || " ";
+      var chosen = String(options.value || "").split(joiner === " " ? /\s+/ : joiner).map(function (x) { return x.trim(); }).filter(Boolean);
+      var boxes = (options.options || []).map(function (option, i) {
+        var value = typeof option === "string" ? option : option.value;
+        var label = typeof option === "string" ? option : option.label;
+        var checked = chosen.indexOf(String(value)) !== -1 ? " checked" : "";
+        return '<label class="check-item"><input type="checkbox" name="' + escape(name) + '" value="' + escape(value) + '"' + checked +
+          (options.disabled ? " disabled" : "") + ' id="' + id + "-" + i + '"> ' + escape(label) + "</label>";
+      }).join("");
+      return '<fieldset class="field check-field' + span + '" id="' + id + '"><legend>' + escape(options.label) + requiredMark + "</legend>" +
+        '<div class="check-list">' + (boxes || '<span class="muted">Nothing to choose from yet.</span>') + "</div>" + hint + "</fieldset>";
+    }
     if (options.type === "select") {
       var opts = (options.options || []).map(function (option) {
         var value = typeof option === "string" ? option : option.value;
@@ -124,7 +138,7 @@
       control = '<input type="' + escape(type) + '"' + common + ' value="' + escape(options.value || "") + '">';
     }
     return '<label class="field' + span + '" for="' + id + '">' +
-      escape(options.label) + requiredMark + control + hint + "</label>";
+      "<span>" + escape(options.label) + requiredMark + "</span>" + control + hint + "</label>";
   }
 
 
@@ -150,6 +164,7 @@
     var out = {};
     spec.forEach(function (item) {
       if (item.section || item.disabled) return;
+      if (item.type === "checks") { out[item.name] = data.getAll(item.name).map(String).join(item.joiner || " "); return; }
       out[item.name] = String(data.get(item.name) === null ? "" : data.get(item.name)).trim();
     });
     return out;

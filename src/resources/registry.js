@@ -7,6 +7,7 @@
 // field: { ui, db, type: 'str'|'int'|'num'|'yn'|'date', max?, pattern?, values?, readOnly?, writeOnly? }
 
 const ID = /^[A-Za-z0-9_.-]{1,50}$/;
+const LIST = /^[A-Za-z0-9_. -]*$/; // space separated IDs, ---ALL--- etc.
 const DIGITS = /^[0-9]{2,20}$/;
 const HHMM = /^([01]?\d|2[0-3]):?[0-5]\d$/;
 
@@ -32,8 +33,32 @@ const resources = {
     table: 'user_groups', pk: 'id', uiKey: 'id', section: 'user_groups',
     fields: [
       f('id', 'id', 'str', { pattern: ID }), f('name', 'name', 'str', { max: 255, required: true }),
-      f('second', 'second_dial', 'int', { min: 0 }), f('force', 'force_timeclock', 'yn'),
-      f('campaigns', 'allowed_campaigns', 'str', { max: 2000 })
+      f('second', 'second_dial', 'int', { min: 0 }),
+      f('force', 'forced_timeclock_login', 'str', { values: ['N', 'Y', 'ADMIN_EXEMPT'] }),
+      f('shiftEnforcement', 'shift_enforcement', 'str', { values: ['OFF', 'START', 'ALL', 'ADMIN_EXEMPT'] }),
+      f('campaigns', 'allowed_campaigns', 'str', { max: 2000, pattern: LIST }),
+      f('shifts', 'group_shifts', 'str', { max: 1000, pattern: LIST }),
+      f('statusGroups', 'agent_status_viewable_groups', 'str', { max: 1000, pattern: LIST }),
+      f('statusViewTime', 'agent_status_view_time', 'yn'),
+      f('callLogView', 'agent_call_log_view', 'yn'),
+      f('xferConsultative', 'agent_xfer_consultative', 'yn'),
+      f('xferDialOverride', 'agent_xfer_dial_override', 'yn'),
+      f('xferVoicemail', 'agent_xfer_vm_transfer', 'yn'),
+      f('xferBlind', 'agent_xfer_blind_transfer', 'yn'),
+      f('xferDialWithCustomer', 'agent_xfer_dial_with_customer', 'yn'),
+      f('xferParkCustomerDial', 'agent_xfer_park_customer_dial', 'yn'),
+      f('xferPark3way', 'agent_xfer_park_3way', 'yn'),
+      f('fullscreen', 'agent_fullscreen', 'yn'),
+      f('chatGroups', 'agent_allowed_chat_groups', 'str', { max: 1000, pattern: LIST }),
+      f('reports', 'allowed_reports', 'str', { max: 2000, pattern: /^[A-Za-z0-9 _.:,()/&-]*$/ }),
+      f('adminGroups', 'admin_viewable_groups', 'str', { max: 1000, pattern: LIST }),
+      f('adminCallTimes', 'admin_viewable_call_times', 'str', { max: 1000, pattern: LIST }),
+      f('adminIpList', 'admin_ip_list', 'str', { pattern: /^[A-Za-z0-9_.-]{1,30}$|^---DISABLED---$/ }),
+      f('agentIpList', 'agent_ip_list', 'str', { pattern: /^[A-Za-z0-9_.-]{1,30}$|^---DISABLED---$/ }),
+      f('apiIpList', 'api_ip_list', 'str', { pattern: /^[A-Za-z0-9_.-]{1,30}$|^---DISABLED---$/ }),
+      f('webphoneUrl', 'webphone_url_override', 'str', { max: 255, pattern: /^$|^wss?:\/\/[A-Za-z0-9.:/_-]+$/ }),
+      f('webphoneDialpad', 'webphone_dialpad_override', 'str', { values: ['DISABLED', 'Y', 'N', 'TOGGLE', 'TOGGLE_OFF'] }),
+      f('webphoneAutoAnswer', 'webphone_auto_answer_override', 'str', { values: ['DISABLED', 'Y', 'N'] })
     ],
     computed: ['users', 'active'],
     order: 'id'
@@ -72,6 +97,7 @@ const resources = {
       f('maxLevel', 'adaptive_max_level', 'num', { min: 0, max: 20 }),
       f('dropPct', 'adaptive_dropped_pct', 'num', { min: 0, max: 100 }),
       f('maxAttempts', 'max_attempts', 'int', { min: 0, max: 1000 }),
+      f('amMessage', 'am_message_exten', 'str', { pattern: /^[A-Za-z0-9_/.-]{0,100}$/ }),
       f('currentLevel', 'current_dial_level', 'num', { readOnly: true })
     ],
     order: 'campaign_id'
@@ -166,7 +192,7 @@ const resources = {
 
   // ---- Admin section -----------------------------------------------------
   'admin.callTimes': simple('call_times', 'admin', [f('start', 'start', 'str', { pattern: HHMM }), f('end', 'end', 'str', { pattern: HHMM }), f('active', 'active', 'yn')]),
-  'admin.shifts': simple('shifts', 'admin', [f('start', 'start', 'str', { pattern: HHMM }), f('end', 'end', 'str', { pattern: HHMM })]),
+  'admin.shifts': simple('shifts', 'admin', [f('start', 'start', 'str', { pattern: HHMM }), f('end', 'end', 'str', { pattern: HHMM }), f('weekdays', 'weekdays', 'str', { pattern: /^[0-6]{0,7}$/, default: '0123456' })]),
   'admin.phones': {
     table: 'phones', pk: 'id', uiKey: 'id', section: 'admin',
     fields: [f('id', 'id', 'str', { pattern: /^[A-Za-z0-9_.-]{2,20}$/ }), f('name', 'name', 'str', { max: 255, required: true }), f('server', 'server', 'str', { max: 30 }),
@@ -236,7 +262,10 @@ const resources = {
     order: 'id'
   },
   'campaignConfig.pauseCodes': simple('pause_codes', 'campaigns', [f('billable', 'billable', 'yn'), f('campaign', 'campaign_id', 'str', { max: 20, default: '---ALL---' })], /^[A-Za-z0-9_]{1,10}$/),
-  'campaignConfig.presets': simple('campaign_presets', 'campaigns', [f('dialMethod', 'dial_method', 'str', { max: 20 }), f('level', 'level', 'str', { max: 10 })]),
+  // Transfer presets (VICIdial "Presets"): numbers agents can transfer to from a campaign.
+  'campaignConfig.presets': simple('campaign_presets', 'campaigns', [f('campaign', 'campaign_id', 'str', { max: 20, default: '---ALL---' }),
+    f('number', 'preset_number', 'str', { pattern: /^[0-9*#+]{1,50}$/, required: true }), f('dtmf', 'preset_dtmf', 'str', { pattern: /^[0-9*#,]{0,50}$/ }),
+    f('hide', 'preset_hide_number', 'yn', { default: 'N' })], /^[A-Za-z0-9_ -]{1,40}$/),
   'campaignConfig.acCid': {
     table: 'campaign_cids', pk: 'id', uiKey: 'id', section: 'campaigns',
     fields: [f('id', 'id', 'str', { pattern: ID }), f('campaign', 'campaign_id', 'str', { max: 20 }), f('name', 'name', 'str', { max: 100, required: true }),
